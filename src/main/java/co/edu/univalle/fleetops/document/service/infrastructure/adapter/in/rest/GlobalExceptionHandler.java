@@ -3,6 +3,7 @@ package co.edu.univalle.fleetops.document.service.infrastructure.adapter.in.rest
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
@@ -26,6 +27,8 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 import co.edu.univalle.fleetops.document.service.domain.exception.BusinessRuleViolationException;
 import co.edu.univalle.fleetops.document.service.domain.exception.DomainConflictException;
 import co.edu.univalle.fleetops.document.service.domain.exception.ResourceNotFoundException;
+import co.edu.univalle.fleetops.document.service.application.port.in.ComplianceParameterException;
+import co.edu.univalle.fleetops.document.service.application.port.in.InvalidQueryParameterException;
 
 /**
  * Traduce las excepciones a Problem Details (RFC 9457) siguiendo las convenciones del DAS sec. 7: 400 para
@@ -54,6 +57,16 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 	@ExceptionHandler(ResourceNotFoundException.class)
 	ProblemDetail handleNotFound(ResourceNotFoundException ex) {
 		return problem(HttpStatus.NOT_FOUND, "Recurso no encontrado", ex.getMessage());
+	}
+
+	@ExceptionHandler(InvalidQueryParameterException.class)
+	ProblemDetail handleInvalidQueryParameter(InvalidQueryParameterException ex) {
+		return problem(HttpStatus.BAD_REQUEST, "Parámetro inválido", ex.getMessage());
+	}
+
+	@ExceptionHandler(ComplianceParameterException.class)
+	ProblemDetail handleComplianceParameter(ComplianceParameterException ex) {
+		return problem(HttpStatus.BAD_REQUEST, "Parámetro inválido", ex.getMessage());
 	}
 
 	/**
@@ -99,6 +112,18 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 	@Override
 	protected ResponseEntity<Object> handleTypeMismatch(TypeMismatchException ex, HttpHeaders headers,
 			HttpStatusCode status, WebRequest request) {
+		if ("id".equals(ex.getPropertyName())
+				&& UUID.class.equals(ex.getRequiredType())) {
+
+			ProblemDetail body = problem(
+					HttpStatus.BAD_REQUEST,
+					"Parámetro inválido",
+					"El identificador debe ser un UUID válido");
+
+			return ResponseEntity.badRequest()
+					.headers(headers)
+					.body(body);
+		}
 		ProblemDetail body = problem(HttpStatus.BAD_REQUEST, "Parámetro inválido",
 				"El parámetro '" + ex.getPropertyName() + "' tiene un formato inválido.");
 		return ResponseEntity.badRequest().headers(headers).body(body);

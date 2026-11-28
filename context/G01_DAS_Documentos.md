@@ -1,6 +1,6 @@
 # **DAS – Servicio de Documentación y Seguros (FleetOps)**
 
-*Equipo Documentación y Seguros · Versión 0.7 · Noviembre 2026*
+*Equipo Documentación y Seguros · Versión 0.13 · Noviembre 2026*
 
 **Registro de cambios**
 
@@ -13,6 +13,12 @@
 | 0.5 | 08-11-2026 | Se refinan las historias HU-DOC-01 a HU-DOC-11 con las decisiones de este DAS y se propone HU-DOC-12 (validity-check), en `docs/G01_Historias_Usuario.xlsx` (4.1). De las historias se adoptan el formato de document\_number y la longitud de issuing\_entity, y la regla de que issue\_date no puede ser futura (6.3). Conductores confirmó su evento: tópico fleetops\_driver\_events, event\_type driver\_activated\_event, data {driver\_id, full\_name} (3 y 8.2). Por analogía, el supuesto del tópico de Vehículos pasa a fleetops\_vehicle\_events. Nuevo punto abierto 17 sobre la nomenclatura de eventos entre equipos |
 | 0.6 | 08-11-2026 | Respuestas del equipo a los pendientes de las historias: (P-01) el slug de los tópicos es el nombre del microservicio en singular, así que este servicio publica en fleetops\_document\_events y sus colas pasan a fleetops\_document\_{origen}\_events\_queue; (P-02) todas las marcas de tiempo salen con el desfase de Colombia (-05:00); (P-03) source es el slug del microservicio que publica (`document`); (P-06) se aprueba HU-DOC-12 y su endpoint entra en la sección 7; (P-07) ALERT\_THRESHOLD\_DAYS admite cualquier orden y se ordena. Cierra el punto abierto 17 (ADR-DOC-09, 13 y 14) |
 | 0.7 | 08-11-2026 | (P-08) Los logs se quedan en UTC: su @timestamp no lleva el desfase -05:00 de la API y los eventos (10). Se implementa HU-DOC-10: consumidor SQS de réplicas con el AWS SNS + SQS real o emulado; se detallan las reglas del consumidor que quedaron fijadas en el código (8.2). Nuevo ADR-DOC-15: desarrollo local con el emulador Moto en lugar de LocalStack, que desde 2026 exige una cuenta, y perfiles de Spring `local` y `aws`. Se actualiza el punto abierto 16 |
+| 0.8 | 15-11-2026 | Vehículos entregó ejemplos de sus eventos en fleetops\_vehicle\_events: el alta llega como `VEHICLE_CREATED` (también se acepta `vehicle_created_event`) y la baja es `vehicle_deleted_event`, que reemplaza el supuesto vehicle\_decommissioned\_event; la placa llega en data.plate (3 y 8.2). El ejemplo de alta no sigue ADR-DOC-14 (event\_type en mayúsculas, timestamp en lugar de occurred\_at, sin source ni correlation\_id): el consumidor lo tolera y la suscripción de Vehículos filtra sobre el cuerpo del mensaje; se abre el pendiente P-09 para alinearlo (8.2 y 12, punto 18). Al eliminar un vehículo sus documentos se conservan, pero ya no requieren seguimiento (8.2) |
+| 0.9 | 15-11-2026 | Decisión del equipo: todos los eventos se publican con el Message Attribute event\_type (`vehicle_created_event`, `vehicle_deleted_event`, `driver_activated_event`; la baja de conductores sigue como supuesto `driver_deactivated_event`) y todas las suscripciones filtran solo por ese atributo, nunca por el cuerpo. Los cuerpos que publican Vehículos y Conductores son su versión final: el consumidor toma el tipo del Message Attribute y lee cada cuerpo tal como llega (en el alta de vehículos, el instante en `timestamp` y sin source). Se cierran P-09 y el punto abierto 18 (8.2 y 12) |
+| 0.10 | 23-11-2026 | Se implementa HU-DOC-06 (job de vigencia). Se precisan, sin cambiar su intención: el event\_id determinista de document\_expiring\_soon\_event es un UUID basado en nombre (RFC 9562, versión 3) de «document\_expiring\_soon\_event:{document\_id}:{threshold\_days}»; una ejecución en scheduled\_job\_runs que quedó en FAILED o en RUNNING más de 30 minutos (instancia caída) la retoma otra instancia, para que una caída no bloquee la fecha; cada documento se evalúa en su propia transacción; el job omite los documentos de propietarios inactivos (8.2) y deja los ya vencidos a HU-DOC-07 (ADR-DOC-02 y 8.2) |
+| 0.11 | 24-11-2026 | Se implementa el publicador del outbox (ADR-DOC-05), sin historia propia: publica los eventos de las historias existentes. Decisiones del equipo: (D-1) entrega «al menos una vez» y consumidores idempotentes por event\_id; (D-2) un error transitorio deja el evento en PENDING y se reintenta en cada ciclo, sin espera creciente; solo un rechazo del propio evento lo pasa a FAILED; (D-3) ARN del tópico en MESSAGING\_DOCUMENT\_TOPIC\_ARN; (D-4) los eventos acumulados mientras la mensajería estuvo apagada se publican en orden ascendente; (D-5) las filas PUBLISHED se conservan (punto abierto 19); (D-6) todos los equipos en la misma cuenta de AWS; (D-8) consulta cada 2 s en lotes de 50 y aviso inmediato tras cada commit (8.1, 10, 12) |
+| 0.12 | 24-11-2026 | Se implementa HU-DOC-12 (GET /documents/validity-check, sección 7). Precisiones de implementación, sin cambiar el contrato: (1) Un propietario dado de baja en la réplica nunca es apto, aunque se pida en owner\_ids; un owner\_id que no está en la réplica tampoco aparece. (2) Documento vigente: uno activo (VALID, EXPIRING\_SOON o EXPIRED) con expiration\_date igual o posterior a valid\_until; en PROPERTY\_CARD, uno en VALID. Los tipos obligatorios salen del catálogo document\_types (ADR-DOC-10). (3) valid\_until igual a la fecha actual es válido. (4) data se ordena por placa o nombre y después por owner\_id, para paginar de forma estable. (5) owner\_ids vacío equivale a omitirlo; los repetidos cuentan una vez; un elemento vacío o que no es UUID da 400. (6) La regla se evalúa en la base de datos (consulta de solo lectura), para paginar sobre los aptos sin cargar a todos los propietarios. |
+| 0.13 | 25-11-2026 | Decisión: todo event\_id es un UUID estándar de 128 bits en texto canónico (36 caracteres con guiones), versión 7 (RFC 9562), generado por la aplicación y no determinista. Reemplaza el event\_id determinista de los jobs (v0.10, HU-DOC-06 criterio 2 y HU-DOC-07 criterio 1): document\_expiring\_soon\_event usa ahora el mismo generador UUIDv7 que el registro. La garantía contra duplicados no cambia: issued\_alerts (documento + umbral) y scheduled\_job\_runs (fecha) se guardan en la misma transacción que el evento; y los consumidores descartan los event\_id repetidos por la entrega «al menos una vez» (8.1, 11, ADR-DOC-02) |
 
 ## **1\. Introducción y alcance**
 
@@ -57,7 +63,7 @@ Documentación es productor de un solo tópico SNS y consumidor de dos. No llama
 
 | Dirección | Servicio | Qué intercambian |
 | :---- | :---- | :---- |
-| Consume | Vehículos (tópico SNS fleetops\_vehicle\_events, SUPUESTO por analogía con el de Conductores; por confirmar con ese equipo) | vehicle\_created\_event y vehicle\_decommissioned\_event (SUPUESTOS): qué vehículos son propietarios válidos |
+| Consume | Vehículos (tópico SNS fleetops\_vehicle\_events, confirmado el 15-11-2026) vehicle\_created\_event (alta) y vehicle\_deleted\_event (baja), confirmados: qué vehículos son propietarios válidos |
 | Consume | Conductores (tópico SNS fleetops\_driver\_events, confirmado por Conductores el 08-11-2026) | driver\_activated\_event (confirmado) y driver\_deactivated\_event (SUPUESTO): qué conductores son propietarios válidos |
 | Publica | Vehículos | document\_expired\_event y document\_renewed\_event de un vehículo: agrega o quita el bloqueo DOCUMENTO |
 | Publica | Conductores | document\_expired\_event y document\_renewed\_event de un conductor: agrega o quita el bloqueo DOCUMENTO |
@@ -66,7 +72,7 @@ Documentación es productor de un solo tópico SNS y consumidor de dos. No llama
 
 ## **4\. Requisitos arquitectónicamente significativos**
 
-### **4.1 Del backlog a la arquitectura** 
+### **4.1 Del backlog a la arquitectura**
 
 | HU | De qué trata | Exigencia arquitectónica |
 | :---- | :---- | :---- |
@@ -107,14 +113,14 @@ No se incluyen autenticidad ni no repudio, que dependen de definir la autenticac
 
 ## **5\. Restricciones**
 
-* Es un microservicio independiente con **base de datos propia**; ningún otro servicio accede a ella.  
-* Decisión de negocio: cada vehículo tiene **tres documentos** (SOAT, tecnomecánica y tarjeta de propiedad) y cada conductor **una única licencia**; la tarjeta de propiedad no tiene vencimiento.  
-* Comunicación asíncrona mediante **AWS SNS + SQS** (ADR-DOC-12, decidido por el equipo FleetOps el 26-10-2026). Publica en el tópico SNS **fleetops\_document\_events** y consume, mediante colas SQS propias, los tópicos SNS de Vehículos y Conductores (sección 8). Los nombres de tópicos, colas y tipos de evento usan snake\_case en inglés (ADR-DOC-14).  
-* Los eventos usan el sobre estándar del catálogo y se publican con el patrón Outbox.  
-* API REST con JSON, documentada en OpenAPI dentro del repositorio fleetops-contracts, junto con los esquemas de los eventos.  
-* La base de datos debe ofrecer transacciones y restricciones únicas, porque varias reglas del backlog dependen de ellas (renovación, alertas sin duplicados, un documento activo por tipo).  
-* Configuración solo por variables de entorno; nada sensible en el repositorio.  
-* Contexto colombiano: SOAT, revisión tecnomecánica, tarjeta de propiedad y licencia de conducción; la zona horaria de referencia es America/Bogota y con ella se calcula la fecha de negocio («hoy») en todo el servicio (ADR-DOC-13).  
+* Es un microservicio independiente con **base de datos propia**; ningún otro servicio accede a ella.
+* Decisión de negocio: cada vehículo tiene **tres documentos** (SOAT, tecnomecánica y tarjeta de propiedad) y cada conductor **una única licencia**; la tarjeta de propiedad no tiene vencimiento.
+* Comunicación asíncrona mediante **AWS SNS + SQS** (ADR-DOC-12, decidido por el equipo FleetOps el 26-10-2026). Publica en el tópico SNS **fleetops\_document\_events** y consume, mediante colas SQS propias, los tópicos SNS de Vehículos y Conductores (sección 8). Los nombres de tópicos, colas y tipos de evento usan snake\_case en inglés (ADR-DOC-14).
+* Los eventos usan el sobre estándar del catálogo y se publican con el patrón Outbox.
+* API REST con JSON, documentada en OpenAPI dentro del repositorio fleetops-contracts, junto con los esquemas de los eventos.
+* La base de datos debe ofrecer transacciones y restricciones únicas, porque varias reglas del backlog dependen de ellas (renovación, alertas sin duplicados, un documento activo por tipo).
+* Configuración solo por variables de entorno; nada sensible en el repositorio.
+* Contexto colombiano: SOAT, revisión tecnomecánica, tarjeta de propiedad y licencia de conducción; la zona horaria de referencia es America/Bogota y con ella se calcula la fecha de negocio («hoy») en todo el servicio (ADR-DOC-13).
 * El SAD general todavía no define el lenguaje, el framework ni el motor de base de datos. Este servicio adopta Java 21, Spring Boot 4.1.1 y **PostgreSQL 18 o superior**, con el schema **document** (sección 14), en línea con el diagrama de arquetipo (sección 15). Falta ratificarlo en el SAD general.
 
 ## **6\. Modelo de dominio y datos**
@@ -150,16 +156,16 @@ El día del vencimiento el documento está EXPIRING\_SOON con days\_remaining 0 
 
 ### **6.3 Reglas de negocio clave**
 
-* La combinación tipo \+ document\_number es única entre los documentos no anulados. Un documento CANCELLED libera su número: se registró por error y puede registrarse de nuevo, por ejemplo con el propietario correcto. REPLACED lo sigue reservando, porque una renovación trae un número nuevo (v0.4).  
-* Un propietario tiene como máximo un documento activo por tipo: un vehículo, un SOAT, una tecnomecánica y una tarjeta de propiedad; un conductor, una licencia. Para cambiar de documento se usa la renovación.  
-* document\_number cumple ^[A-Za-z0-9-]{5,30}$ e issuing\_entity tiene entre 3 y 100 caracteres (HU-DOC-01, v0.5).  
-* issue\_date no puede ser posterior a la fecha actual (HU-DOC-01, v0.5).  
-* expiration\_date es obligatoria para SOAT, tecnomecánica y licencia, y debe ser posterior a issue\_date; en la tarjeta de propiedad va vacía.  
-* license\_category es obligatoria en DRIVER\_LICENSE (una sola categoría por licencia) y va vacía en los documentos de vehículo.  
-* El propietario debe existir en la réplica local y estar activo (is\_active = true); si no, se responde 422.  
-* La fecha actual de todas las reglas es la fecha de negocio en America/Bogota (ADR-DOC-13).  
-* document\_type, owner\_type y owner\_id no se pueden modificar.  
-* En una renovación, la nueva expiration\_date debe ser posterior a la del documento anterior y futura. No aplica a la tarjeta de propiedad.  
+* La combinación tipo \+ document\_number es única entre los documentos no anulados. Un documento CANCELLED libera su número: se registró por error y puede registrarse de nuevo, por ejemplo con el propietario correcto. REPLACED lo sigue reservando, porque una renovación trae un número nuevo (v0.4).
+* Un propietario tiene como máximo un documento activo por tipo: un vehículo, un SOAT, una tecnomecánica y una tarjeta de propiedad; un conductor, una licencia. Para cambiar de documento se usa la renovación.
+* document\_number cumple ^[A-Za-z0-9-]{5,30}$ e issuing\_entity tiene entre 3 y 100 caracteres (HU-DOC-01, v0.5).
+* issue\_date no puede ser posterior a la fecha actual (HU-DOC-01, v0.5).
+* expiration\_date es obligatoria para SOAT, tecnomecánica y licencia, y debe ser posterior a issue\_date; en la tarjeta de propiedad va vacía.
+* license\_category es obligatoria en DRIVER\_LICENSE (una sola categoría por licencia) y va vacía en los documentos de vehículo.
+* El propietario debe existir en la réplica local y estar activo (is\_active = true); si no, se responde 422.
+* La fecha actual de todas las reglas es la fecha de negocio en America/Bogota (ADR-DOC-13).
+* document\_type, owner\_type y owner\_id no se pueden modificar.
+* En una renovación, la nueva expiration\_date debe ser posterior a la del documento anterior y futura. No aplica a la tarjeta de propiedad.
 * Un vehículo cumple (HU-DOC-09) si tiene SOAT y tecnomecánica VALID o EXPIRING\_SOON y una tarjeta de propiedad VALID; un conductor cumple si su licencia está VALID o EXPIRING\_SOON.
 
 ### **6.4 Datos propios del servicio**
@@ -201,7 +207,7 @@ Todas las tablas viven en el schema **document** de PostgreSQL. El detalle de co
 
 ### **8.1 Eventos que publica**
 
-Los eventos de los jobs usan un event\_id determinista para que dos instancias no generen duplicados distintos. La publicación sale del outbox hacia fleetops\_document\_events, después de confirmar la transacción (ADR-DOC-05). Es un tópico SNS estándar (no FIFO): no hay orden garantizado entre tipos de evento distintos de un mismo documento: ver el riesgo correspondiente en la sección 11.
+En el sobre, todo event\_id es un UUID estándar de 128 bits en texto canónico (36 caracteres con guiones), versión 7 (RFC 9562), generado por la aplicación y no determinista (desde v0.13 también en los eventos de los jobs). Los duplicados no se evitan con el event\_id: los impiden las restricciones de la base de datos que se guardan en la misma transacción que el evento (issued\_alerts por documento y umbral, scheduled\_job\_runs por fecha) y los consumidores idempotentes por event\_id. La publicación sale del outbox hacia fleetops\_document\_events, después de confirmar la transacción (ADR-DOC-05), con el sobre como Message y el Message Attribute event\_type. La entrega es «al menos una vez» (decisión D-1 del 24-11-2026): si el servicio cae entre la publicación y la marca, el evento se publica de nuevo con el mismo event\_id, así que cada consumidor debe descartar los event\_id repetidos. Un error transitorio de SNS (red, limitación de tasa, permisos o tópico inexistente) deja el evento en PENDING y se reintenta cada 2 s; solo un rechazo del propio evento (InvalidParameter, InvalidParameterValue, ValidationException o tamaño mayor que 256 KiB) lo pasa a FAILED, para revisión manual (decisión D-2). Los eventos acumulados mientras la mensajería estuvo apagada se publican en orden ascendente al activarla (decisión D-4). Es un tópico SNS estándar (no FIFO): no hay orden garantizado entre tipos de evento distintos de un mismo documento: ver el riesgo correspondiente en la sección 11.
 
 | Evento (Message Attribute event\_type) | Cuándo se publica | HU | Quién escucha |
 | :---- | :---- | :---- | :---- |
@@ -216,12 +222,12 @@ Los eventos de los jobs usan un event\_id determinista para que dos instancias n
 
 ### **8.2 Eventos que consume**
 
-Documentación consume, mediante colas SQS propias, los tópicos SNS de Vehículos y Conductores. Los nombres de esos tópicos los define cada equipo. **Conductores confirmó el suyo el 08-11-2026** con un ejemplo de evento. **Los de Vehículos siguen siendo un SUPUESTO**, que se nombra por analogía con el de Conductores.
+Documentación consume, mediante colas SQS propias, los tópicos SNS de Vehículos y Conductores. Los nombres de esos tópicos los define cada equipo. **Conductores confirmó el suyo el 08-11-2026** y **Vehículos el 15-11-2026**, ambos con ejemplos de evento.
 
-| Tópico SNS (origen) | Cola SQS propia (y su DLQ) | Evento (Message Attribute) | Acción |
+| Tópico SNS (origen) | Cola SQS propia (y su DLQ) | Evento (Message Attribute event\_type) | Acción |
 | :---- | :---- | :---- | :---- |
-| fleetops\_vehicle\_events (SUPUESTO) | fleetops\_document\_vehicle\_events\_queue (fleetops\_document\_vehicle\_events\_dlq) | vehicle\_created\_event (SUPUESTO) | Guarda vehicle\_id y license\_plate en vehicle\_replica con is\_active = true |
-| fleetops\_vehicle\_events (SUPUESTO) | fleetops\_document\_vehicle\_events\_queue | vehicle\_decommissioned\_event (SUPUESTO) | Marca el vehículo con is\_active = false: deja de ser propietario válido y no acepta documentos nuevos; sus documentos se conservan |
+| fleetops\_vehicle\_events (confirmado) | fleetops\_document\_vehicle\_events\_queue (fleetops\_document\_vehicle\_events\_dlq) | vehicle\_created\_event (confirmado) | Guarda vehicle\_id y data.plate en vehicle\_replica (columna license\_plate) con is\_active = true |
+| fleetops\_vehicle\_events (confirmado) | fleetops\_document\_vehicle\_events\_queue | vehicle\_deleted\_event (confirmado) | Marca el vehículo con is\_active = false: deja de ser propietario válido y no acepta documentos nuevos. Sus documentos se conservan (no hay borrado físico, ADR-DOC-08), pero ya no requieren seguimiento: el job de vigencia (HU-DOC-06 y 07) omite los documentos de propietarios inactivos (implementado en HU-DOC-06, v0.10) |
 | fleetops\_driver\_events (confirmado) | fleetops\_document\_driver\_events\_queue (fleetops\_document\_driver\_events\_dlq) | driver\_activated\_event (confirmado) | Guarda driver\_id y full\_name en driver\_replica con is\_active = true (alta o reactivación) |
 | fleetops\_driver\_events (confirmado) | fleetops\_document\_driver\_events\_queue | driver\_deactivated\_event (SUPUESTO) | Marca el conductor con is\_active = false: deja de ser propietario válido y no acepta documentos nuevos; sus documentos se conservan |
 
@@ -238,15 +244,44 @@ Ejemplo confirmado por Conductores (raw message delivery; Message Attribute `eve
 }
 ```
 
+Cuerpos entregados por Vehículos (15-11-2026), que el equipo da como versión final. El alta se publica con el Message Attribute `event_type` = `vehicle_created_event`; su cuerpo lleva event\_type `VEHICLE_CREATED`, el instante en `timestamp` (UTC) y no trae source ni correlation\_id. La baja se publica con `event_type` = `vehicle_deleted_event`. Los campos que este servicio no usa se ignoran (criterio 5); status no se usa: is\_active depende solo del alta y de la baja.
+
+```json
+{
+  "event_id": "9b1d3c2e-7a4f-4e8b-a1c2-3d4e5f6a7b8c",
+  "event_type": "VEHICLE_CREATED",
+  "timestamp": "2026-11-08T14:43:00Z",
+  "data": {
+    "vehicle_id": "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", "plate": "ABC-123", "vehicle_type": "Camion",
+    "brand": "Chevrolet", "model": "NHR", "year": 2022, "color": "Blanco",
+    "notes": "En perfecto estado operacional", "odometer_km": 45000, "status": "Activo"
+  }
+}
+```
+
+```json
+{
+  "event_id": "7d2e9f10-4b6a-4c8e-9a1b-2c3d4e5f6a7b",
+  "event_type": "vehicle_deleted_event",
+  "occurred_at": "2026-10-27T10:30:00-05:00",
+  "source": "vehicle",
+  "correlation_id": "6f1c2b7e-3d4a-4b5c-9d6e-7f8a9b0c1d2e",
+  "data": { "vehicle_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6", "plate": "ABC123",
+            "deleted_at": "2026-10-27T10:30:00-05:00", "version_number": 9 }
+}
+```
+
 Reglas del consumidor (HU-DOC-10):
-- **Filtro:** cada cola tiene su propio FilterPolicy de SNS→SQS, para recibir solo sus tipos de evento.
+- **Filtro:** cada cola tiene su propio FilterPolicy de SNS→SQS sobre el Message Attribute event\_type (FilterPolicyScope = MessageAttributes; ADR-DOC-14), para recibir solo sus tipos de evento. Nunca se filtra por el cuerpo: un mensaje sin el atributo no llega a la cola.
+- **Tipo de evento:** lo decide el Message Attribute event\_type, que es también el que se guarda en processed\_events. El event\_type del cuerpo no se usa (en el alta de vehículos vale `VEHICLE_CREATED`).
+- **Cuerpo por evento:** cada cuerpo se lee tal como lo publica su productor. El instante sale de `timestamp` en vehicle\_created\_event y de `occurred_at` en los demás, con cualquier desfase ISO 8601 (-05:00 o UTC); si falta source, se usa el slug del productor (`vehicle` o `driver`).
 - **Confirmación:** el mensaje se borra (Delete) solo tras procesarlo con éxito; si no, vuelve a ser visible al expirar el visibility timeout.
 - **Idempotencia:** el event\_id se guarda en processed\_events en la misma transacción que la réplica.
 - **Orden:** se descartan los eventos más antiguos que el ya aplicado, comparando el occurred\_at del evento con last\_event\_at de la réplica (no se usa record\_version). occurred\_at llega con el desfase de Colombia (-05:00), como todas las marcas de tiempo de FleetOps; se compara como instante, así que un desfase distinto no altera el orden.
 - **Tolerancia:** se ignoran los atributos y campos desconocidos.
 - **Errores:** redrive policy con maxReceiveCount = 3 hacia la DLQ correspondiente. Nunca se descarta un mensaje en silencio.
-- **Mensaje inválido** (implementado en v0.7): JSON roto, sin event\_id, sin el id de la entidad, con un event\_type no soportado, sin source, con occurred\_at sin desfase o con full\_name (más de 150 caracteres) o license\_plate (más de 10) fuera de rango. Se registra en el log con el motivo, el event\_id si existe y el número de recepción, y no se borra: llega a la DLQ por la redrive policy.
-- **Baja de un propietario desconocido:** si llega driver\_deactivated\_event o vehicle\_decommissioned\_event de una entidad que no está en la réplica, se registra como procesado sin cambios. Limitación: si después llega el alta de esa entidad, con un occurred\_at anterior, queda activa, porque no hay fila con la cual comparar. Se resuelve cuando los productores garanticen el orden o publiquen el estado completo.
+- **Mensaje inválido** (implementado en v0.7): JSON roto, sin event\_id, sin el id de la entidad, sin Message Attribute event\_type o con un valor no soportado, sin el campo del instante de su evento, con una fecha sin desfase, o con full\_name (más de 150 caracteres) o plate (más de 10) vacíos o fuera de rango. Se registra en el log con el motivo, el event\_id si existe y el número de recepción, y no se borra: llega a la DLQ por la redrive policy.
+- **Baja de un propietario desconocido:** si llega driver\_deactivated\_event o vehicle\_deleted\_event de una entidad que no está en la réplica, se registra como procesado sin cambios. Limitación: si después llega el alta de esa entidad, con un occurred\_at anterior, queda activa, porque no hay fila con la cual comparar. Se resuelve cuando los productores garanticen el orden o publiquen el estado completo.
 - **Disponibilidad:** un hilo por cola lee con long polling de 20 s; si SQS no responde, registra el error y reintenta cada MESSAGING\_RETRY\_DELAY (5 s por defecto) sin afectar los endpoints. Cada lectura pone en el MDC el correlation\_id del sobre, para enlazar los logs.
 - **Concurrencia:** la réplica se lee con bloqueo de fila (SELECT ... FOR UPDATE); dos entregas simultáneas del mismo evento chocan en la clave primaria de processed\_events y la segunda se reintenta y se descarta como repetida.
 
@@ -254,19 +289,19 @@ Reglas del consumidor (HU-DOC-10):
 
 **Vencimiento de un documento**
 
-1. El job diario marca el documento como EXPIRED y guarda document\_expired\_event en el outbox.  
-2. El publicador lo envía al tópico SNS fleetops\_document\_events.  
+1. El job diario marca el documento como EXPIRED y guarda document\_expired\_event en el outbox.
+2. El publicador lo envía al tópico SNS fleetops\_document\_events.
 3. Vehículos (o Conductores) agrega el bloqueo DOCUMENT y publica el cambio de estado; Notificaciones avisa; Reportes actualiza su base de lectura.
 
 **Renovación**
 
-1. El administrador llama a POST/documents/{id}/renewals.  
-2. En una sola transacción se crea el documento nuevo, el anterior pasa a REPLACED y se guarda document\_renewed\_event en el outbox.  
+1. El administrador llama a POST/documents/{id}/renewals.
+2. En una sola transacción se crea el documento nuevo, el anterior pasa a REPLACED y se guarda document\_renewed\_event en el outbox.
 3. Vehículos (o Conductores) quita el bloqueo causado por el documento anterior y, si no quedan otros bloqueos, el vehículo vuelve a AVAILABLE.
 
 **Alta de un vehículo y su primer documento**
 
-1. Vehículos publica vehicle\_created\_event y Documentación actualiza su réplica.  
+1. Vehículos publica vehicle\_created\_event y Documentación actualiza su réplica.
 2. Solo a partir de ese momento POST /documents acepta documentos de ese vehículo.
 
 ## **9\. Componentes y decisiones**
@@ -288,10 +323,10 @@ Reglas del consumidor (HU-DOC-10):
 | \# | Decisión | Por qué | Consecuencia / costo |
 | :---- | :---- | :---- | :---- |
 | ADR-DOC-01 | VALID, EXPIRING\_SOON y EXPIRED se calculan solo por fecha y días restantes (America/Bogota), sin depender de la evaluación del job. El estado se guarda (al registrar, corregir, renovar y en el job) y además se recalcula con la fecha actual en cada consulta | El estado mostrado es correcto aunque el job no haya corrido (HU-DOC-07) | La regla de cálculo es una sola (sección 6.2), compartida por el registro, las consultas y el job; los filtros por estado se calculan sobre expiration\_date y no sobre la columna guardada |
-| ADR-DOC-02 | Job diario a la 01:00 hora de Bogotá (06:00 UTC), con recuperación al arrancar y tabla issued\_alerts con restricción única | Impide duplicados con varias instancias o reejecuciones (HU-DOC-06) | La garantía vive en la base de datos, no en memoria |
+| ADR-DOC-02 | Job diario a la 01:00 hora de Bogotá (06:00 UTC), con recuperación al arrancar y tabla issued\_alerts con restricción única | Impide duplicados con varias instancias o reejecuciones (HU-DOC-06) | La garantía vive en la base de datos, no en memoria. Desde v0.10 (HU-DOC-06): una fila de scheduled\_job\_runs por job y fecha de negocio; una ejecución en FAILED o en RUNNING más de 30 minutos (fleetops.documents.expiration-job.stale-after) la retoma otra instancia; cada documento se evalúa en su propia transacción (estado, auditoría STATUS\_CHANGED, outbox e issued\_alerts juntos); el event\_id de document\_expiring\_soon\_event es un UUIDv7 no determinista (desde v0.13; la unicidad la da issued\_alerts) |
 | ADR-DOC-03 | Si un documento cumple varios umbrales sin emitir, se publica un solo evento con el umbral menor y los mayores se marcan como emitidos | Evita una avalancha de avisos tras una caída | Se pierden los avisos intermedios |
 | ADR-DOC-04 | La renovación crea un documento nuevo enlazado con previous\_document\_id y deja el anterior en REPLACED, en una transacción | Historial completo y operación de todo o nada | Exige control de concurrencia: restricción única más bloqueo o versión |
-| ADR-DOC-05 | Patrón Outbox: el evento se guarda junto con el cambio y otro proceso lo publica en SNS (fleetops\_document\_events) | El estado nunca cambia sin que se publique el evento, ni viceversa | Un proceso adicional y una pequeña latencia |
+| ADR-DOC-05 | Patrón Outbox: el evento se guarda junto con el cambio y otro proceso lo publica en SNS (fleetops\_document\_events) | El estado nunca cambia sin que se publique el evento, ni viceversa | Un proceso adicional y una pequeña latencia. Desde v0.11: el relevo toma lotes de 50 eventos PENDING del más antiguo al más reciente con FOR UPDATE SKIP LOCKED (dos instancias no publican la misma fila), consulta cada 2 s y despierta tras cada commit que guarda eventos; entrega «al menos una vez» |
 | ADR-DOC-06 | Réplicas locales mínimas (id y placa o nombre), sin HTTP a Vehículos ni Conductores | Evita el ciclo entre servicios y permite operar si otros caen | Desfase breve: un propietario recién creado puede rechazarse con 422 |
 | ADR-DOC-07 | Cada licencia guarda una sola categoría (license\_category), obligatoria en DRIVER\_LICENSE | La licencia es el único documento del conductor y su categoría forma parte de los datos del documento; guardarla evita consultar a Conductores por HTTP | Si un conductor tiene varias categorías, se registra solo la más específica según las políticas de la empresa; un cambio de categoría se registra como corrección (PATCH) o renovación |
 | ADR-DOC-08 | Anulación lógica con motivo; nunca borrado físico | Trazabilidad completa | Las consultas excluyen CANCELLED salvo que se filtre por ese estado |
@@ -305,11 +340,11 @@ Reglas del consumidor (HU-DOC-10):
 
 ## **10\. Aspectos transversales**
 
-* **Seguridad y privacidad:** Los logs no incluyen contraseñas ni tokens. La autenticación y los roles se heredan del SAD general y aún no están definidos para este servicio.  
-* **Observabilidad:** logs JSON por salida estándar con marca de tiempo en UTC (decisión del equipo del 08-11-2026, P-08: a diferencia de la API, los eventos y las sesiones de la base de datos, que usan -05:00), nivel, correlation\_id y mensaje; el job termina con un resumen (evaluados, emitidos, fallidos); /health y las métricas de lag y de mensajes en la cola de errores del catálogo.  
-* **Resiliencia:** con la base de datos caída, los endpoints responden 503 en menos de 2 segundos; con AWS SNS/SQS caído o inalcanzable, los endpoints siguen respondiendo y los eventos esperan en el outbox; un error en un documento no detiene la verificación de los demás.  
-* **Configuración:** credenciales, umbrales y conexión a AWS (región, tópico SNS, colas SQS) llegan por variables de entorno. El perfil de Spring (SPRING\_PROFILES\_ACTIVE) elige entre el emulador local y AWS real (ADR-DOC-15); en AWS las credenciales vienen del rol de la instancia, nunca de variables.  
-* **Entrega:** Dockerfile; arranque con docker compose up , con su propia base de datos y esquema creado automáticamente; el pipeline compila y prueba en cada pull request y publica la imagen al integrar a main.  
+* **Seguridad y privacidad:** Los logs no incluyen contraseñas ni tokens. La autenticación y los roles se heredan del SAD general y aún no están definidos para este servicio.
+* **Observabilidad:** logs JSON por salida estándar con marca de tiempo en UTC (decisión del equipo del 08-11-2026, P-08: a diferencia de la API, los eventos y las sesiones de la base de datos, que usan -05:00), nivel, correlation\_id y mensaje; el job termina con un resumen (evaluados, emitidos, fallidos); /health y las métricas de lag y de mensajes en la cola de errores del catálogo. Desde v0.11, el outbox expone en Micrometer fleetops.outbox.events{status=pending|failed} y fleetops.outbox.oldest.pending.age (segundos); no forman parte de /health.
+* **Resiliencia:** con la base de datos caída, los endpoints responden 503 en menos de 2 segundos; con AWS SNS/SQS caído o inalcanzable, los endpoints siguen respondiendo y los eventos esperan en el outbox; un error en un documento no detiene la verificación de los demás.
+* **Configuración:** credenciales, umbrales y conexión a AWS (región, tópico SNS, colas SQS) llegan por variables de entorno. El perfil de Spring (SPRING\_PROFILES\_ACTIVE) elige entre el emulador local y AWS real (ADR-DOC-15); en AWS las credenciales vienen del rol de la instancia, nunca de variables.
+* **Entrega:** Dockerfile; arranque con docker compose up , con su propia base de datos y esquema creado automáticamente; el pipeline compila y prueba en cada pull request y publica la imagen al integrar a main.
 * **Pruebas:** unitarias para estados y fechas (por ejemplo, vencimiento el 20 de octubre: EXPIRING\_SOON ese día y EXPIRED desde el 21); de integración para renovaciones concurrentes, doble ejecución del job y tarjeta de propiedad sin vencimiento (fuera del job); de contrato para eventos y OpenAPI.
 
 ## **11\. Riesgos iniciales**
@@ -317,7 +352,7 @@ Reglas del consumidor (HU-DOC-10):
 | Riesgo | Impacto | Mitigación |
 | :---- | :---- | :---- |
 | «Fecha actual» calculada en la zona horaria equivocada | Vencimientos y alertas con un día de error | Fecha de negocio en America/Bogota (ADR-DOC-13) y pruebas de los casos de borde |
-| Eventos duplicados o perdidos | Vehículo bloqueado sin motivo o sin bloquear cuando debía | Outbox, event\_id determinista en los jobs y consumidores idempotentes |
+| Eventos duplicados o perdidos | Vehículo bloqueado sin motivo o sin bloquear cuando debía | Outbox, restricciones únicas guardadas en la misma transacción que el evento (issued\_alerts, scheduled\_job\_runs) y consumidores idempotentes por event\_id |
 | Dos renovaciones simultáneas | Dos documentos vigentes del mismo tipo | Restricción única parcial en base de datos |
 | document\_renewed\_event sin el id del documento anterior | Vehículos no puede levantar el bloqueo correcto | Punto 1 de la sección 12 |
 | Documento obligatorio ausente: un vehículo sin SOAT, tecnomecánica o tarjeta de propiedad registrados no genera ningún evento | Vehículo que opera sin bloqueo | Punto 6 de la sección 12 |
@@ -341,16 +376,18 @@ El backlog actual difiere del SAD general y del catálogo de topics en varios pu
 | 8 | Media · Un documento activo por tipo | HU-DOC-01 y 02 solo rechazan otro documento VALID o EXPIRING\_SOON; con uno EXPIRED se podría crear un segundo documento del mismo tipo sin pasar por la renovación | Decisión: como máximo un documento de cada tipo por propietario | Responder 409 si ya existe un documento activo (VALID, EXPIRING\_SOON o EXPIRED) y exigir la renovación; garantizarlo con una restricción única parcial |
 | 9 | Media · Tarjeta de propiedad: reemplazo | No contempla una tarjeta nueva (traspaso o duplicado); la renovación (HU-DOC-05) exige una nueva fecha de vencimiento | La tarjeta no vence | Responder 422 si se intenta renovar la tarjeta, corregir errores con PATCH y definir si un traspaso o duplicado deja la tarjeta anterior en REPLACED o se corrige sobre el mismo documento |
 | 11 | **Resuelto (v0.3, 26-10-2026)** · PATCH y renovación | Cambiar expiration\_date de un vencido publica document\_renewed\_event sin documento nuevo (HU-DOC-04) | La renovación crea un documento nuevo (HU-DOC-05) | El equipo confirmó que el PATCH sí puede reactivar un documento vencido. Publica document\_renewed\_event con origin CORRECTION, sobre el mismo documento (no crea uno nuevo); ver docs/G01\_Endpoints\_Documentacion.xlsx, observación O-07 |
-| 12 | Media · Réplicas | Solo consume created; HU-DOC-08 muestra placa y nombre desde la réplica; el orden se decide con occurred\_at | También dado\_de\_baja; los topics de estado traen record\_version | **Resuelto en este DAS** (secciones 6.4 y 8.2): se consumen vehicle\_decommissioned\_event y driver\_deactivated\_event, que marcan is\_active = false en la réplica; no se usa record\_version y el orden se decide con occurred\_at frente a last\_event\_at. El consumo de actualizaciones (por ejemplo, cambio de placa) sigue pendiente |
+| 12 | Media · Réplicas | Solo consume created; HU-DOC-08 muestra placa y nombre desde la réplica; el orden se decide con occurred\_at | También dado\_de\_baja; los topics de estado traen record\_version | **Resuelto en este DAS** (secciones 6.4 y 8.2): se consumen vehicle\_deleted\_event (confirmado el 15-11-2026) y driver\_deactivated\_event, que marcan is\_active = false en la réplica; no se usa record\_version y el orden se decide con occurred\_at frente a last\_event\_at. El consumo de actualizaciones (por ejemplo, cambio de placa) sigue pendiente |
 | 14 | Media · Archivo digital | No se contempla adjuntar el documento escaneado | El contexto describe archivos físicos como origen del problema | Decidir si el servicio guarda el archivo, solo su referencia o nada |
 | 15 | Media · Roles y carga inicial | Ninguna HU define quién registra, anula o consulta, ni cómo cargar la flota existente | Seguridad por definir en el SAD general | Definir roles y evaluar una carga masiva inicial |
 | 16 | **Resuelto (v0.3, ADR-DOC-12 y ADR-DOC-14)** · Broker de mensajería | Las HU y el catálogo v1.0 asumen Kafka | AWS SNS + SQS, con tópicos y colas en snake\_case (fleetops\_document\_events; patrón fleetops\_{slug}\_events) | El equipo FleetOps decidió AWS SNS + SQS el 26-10-2026. Desde v0.7 están los consumidores SQS (HU-DOC-10) y el script de provisión, probado con el emulador Moto (ADR-DOC-15). Falta: provisionar en AWS real, implementar el publicador SNS del outbox y confirmar con Vehículos sus tópicos y eventos (con Conductores, el resto de su catálogo) |
 | 17 | **Resuelto (v0.6, 08-11-2026)** · Nomenclatura de eventos entre equipos | El ejemplo de Conductores (08-11-2026) usa el tópico fleetops\_driver\_events, occurred\_at con -05:00 y source «driver» | ADR-DOC-14 fija el patrón fleetops\_{slug}\_events sin decir si el slug va en singular o en plural; este servicio publica en fleetops\_document\_events (plural), con occurred\_at en UTC y source «fleetops-document-service» | Decisión del equipo: el slug es el nombre del microservicio en singular (vehicle, driver, document, assignment, incident, maintenance, fuel, telemetry, notification, reporting), así que este servicio publica en fleetops\_document\_events con source «document»; todas las marcas de tiempo van con el desfase de Colombia (-05:00). Siguen pendientes el catálogo completo de eventos de Conductores y los eventos de Vehículos (P-04 y P-05 de `docs/G01_Historias_Usuario.xlsx`) |
+| 18 | **Resuelto (v0.9, 15-11-2026)** · Formato de los eventos de Vehículos (P-09) | El ejemplo de alta (15-11-2026) usa event\_type `VEHICLE_CREATED`, `timestamp` en UTC y no trae source ni correlation\_id | ADR-DOC-14: event\_type en snake\_case terminado en `_event`, occurred\_at con -05:00, source y correlation\_id en el sobre, y el Message Attribute event\_type. Su vehicle\_deleted\_event sí cumple | Pedir a Vehículos que publique `vehicle_created_event` con el sobre estándar y el Message Attribute. Decisión del equipo: todos los eventos llevan el Message Attribute event\_type (en el alta, `vehicle_created_event`), los filtros van solo por él y los cuerpos de Vehículos son su versión final; el consumidor toma el tipo del atributo y lee cada cuerpo tal como llega |
+| 19 | Baja · Retención de outbox\_events (D-5) | Las filas PUBLISHED se conservan | El DAS no define retención | Por ahora se conservan: el volumen es bajo e issued\_alerts.outbox\_event\_id las referencia (FK), así que un evento de alerta no se puede borrar. Definir archivado o limpieza cuando el volumen lo justifique |
 
 ## **13\. Próximos pasos**
 
-1. Definir los esquemas de eventos y el OpenAPI del servicio.  
-2. Elaborar el ERD del servicio y el diagrama de componentes.  
+1. Definir los esquemas de eventos y el OpenAPI del servicio.
+2. Elaborar el ERD del servicio y el diagrama de componentes.
 3. Orden sugerido de construcción: HU-DOC-11 (esqueleto operable), HU-DOC-10 (sin réplicas no se puede registrar nada), HU-DOC-01 y 02, HU-DOC-03, HU-DOC-06 y 07 juntas (comparten el job), HU-DOC-05, HU-DOC-04, y por último HU-DOC-08 y 09\.
 
 ## **14\. Diagrama MER \- Modelo Datos**
@@ -420,7 +457,7 @@ erDiagram
     vehicle_replica {
         uuid vehicle_id PK
         varchar(10) license_plate "not blank"
-        boolean is_active "default true; false after vehicle_decommissioned_event"
+        boolean is_active "default true; false after vehicle_deleted_event"
         timestamptz last_event_at "occurred_at of last applied event"
         timestamptz updated_at "default now()"
     }
@@ -434,7 +471,7 @@ erDiagram
     }
 
     outbox_events {
-        uuid event_id PK "event_id of the envelope; deterministic in jobs"
+        uuid event_id PK "event_id of the envelope; UUIDv7, not deterministic"
         varchar(60) event_type "document_registered_event, document_expiring_soon_event, document_expired_event, document_renewed_event"
         varchar(150) topic "SNS: fleetops_document_events"
         varchar(36) message_key "owner_id; sin uso de particionado (SNS estándar, no FIFO)"
