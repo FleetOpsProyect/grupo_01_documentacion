@@ -13,6 +13,7 @@ import tools.jackson.databind.json.JsonMapper;
 import co.edu.univalle.fleetops.document.service.application.port.out.AuditLogRepository;
 import co.edu.univalle.fleetops.document.service.application.port.out.IdGenerator;
 import co.edu.univalle.fleetops.document.service.domain.model.Document;
+import co.edu.univalle.fleetops.document.service.domain.model.DocumentRenewal;
 import co.edu.univalle.fleetops.document.service.domain.model.DocumentStatus;
 import co.edu.univalle.fleetops.document.service.infrastructure.adapter.out.persistence.entity.DocumentAuditLogJpaEntity;
 
@@ -27,6 +28,10 @@ public class AuditLogPersistenceAdapter implements AuditLogRepository {
 	static final String ACTION_REGISTERED = "REGISTERED";
 
 	static final String ACTION_STATUS_CHANGED = "STATUS_CHANGED";
+
+	static final String ACTION_REPLACED = "REPLACED";
+
+	static final String ACTION_RENEWED = "RENEWED";
 
 	static final String ACTION_CANCELLED = "CANCELLED";
 
@@ -54,6 +59,29 @@ public class AuditLogPersistenceAdapter implements AuditLogRepository {
 		this.entityManager.persist(new DocumentAuditLogJpaEntity(this.idGenerator.newId(), document.id(),
 				ACTION_REGISTERED, this.jsonMapper.writeValueAsString(changes), null, correlationId,
 				document.createdAt()));
+	}
+
+	@Override
+	public void recordRenewal(DocumentRenewal renewal, UUID correlationId) {
+		Document replaced = renewal.replaced();
+		Document renewed = renewal.renewed();
+		Map<String, Object> replacedChanges = new LinkedHashMap<>();
+		replacedChanges.put("before", Map.of(STATUS, renewal.previousStatus().name()));
+		Map<String, Object> replacedAfter = new LinkedHashMap<>();
+		replacedAfter.put(STATUS, replaced.status().name());
+		replacedAfter.put("replaced_by", renewed.id().toString());
+		replacedChanges.put("after", replacedAfter);
+		this.entityManager.persist(new DocumentAuditLogJpaEntity(this.idGenerator.newId(), replaced.id(),
+				ACTION_REPLACED, this.jsonMapper.writeValueAsString(replacedChanges), null, correlationId,
+				replaced.updatedAt()));
+		Map<String, Object> after = snapshot(renewed);
+		after.put("previous_document_id", replaced.id().toString());
+		Map<String, Object> renewedChanges = new LinkedHashMap<>();
+		renewedChanges.put("before", null);
+		renewedChanges.put("after", after);
+		this.entityManager.persist(new DocumentAuditLogJpaEntity(this.idGenerator.newId(), renewed.id(),
+				ACTION_RENEWED, this.jsonMapper.writeValueAsString(renewedChanges), null, correlationId,
+				renewed.createdAt()));
 	}
 
 	@Override

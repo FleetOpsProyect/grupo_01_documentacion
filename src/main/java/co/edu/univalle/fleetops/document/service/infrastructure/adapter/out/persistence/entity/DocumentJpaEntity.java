@@ -77,6 +77,16 @@ public class DocumentJpaEntity {
 	public DocumentJpaEntity(UUID documentId, String documentType, String ownerType, UUID ownerId,
 			String documentNumber, String issuingEntity, LocalDate issueDate, LocalDate expirationDate, String status,
 			String licenseCategory, Instant createdAt, Instant updatedAt) {
+		this(documentId, documentType, ownerType, ownerId, documentNumber, issuingEntity, issueDate, expirationDate,
+				status, licenseCategory, null, createdAt, updatedAt);
+	}
+
+	/**
+	 * Documento nuevo que renueva a otro (HU-DOC-05): previous_document_id enlaza con el documento reemplazado.
+	 */
+	public DocumentJpaEntity(UUID documentId, String documentType, String ownerType, UUID ownerId,
+			String documentNumber, String issuingEntity, LocalDate issueDate, LocalDate expirationDate, String status,
+			String licenseCategory, UUID previousDocumentId, Instant createdAt, Instant updatedAt) {
 		this.documentId = documentId;
 		this.documentType = documentType;
 		this.ownerType = ownerType;
@@ -87,6 +97,7 @@ public class DocumentJpaEntity {
 		this.expirationDate = expirationDate;
 		this.status = status;
 		this.licenseCategory = licenseCategory;
+		this.previousDocumentId = previousDocumentId;
 		this.createdAt = createdAt;
 		this.updatedAt = updatedAt;
 	}

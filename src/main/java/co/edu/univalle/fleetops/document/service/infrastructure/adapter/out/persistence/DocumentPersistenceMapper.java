@@ -24,7 +24,8 @@ final class DocumentPersistenceMapper {
 		return new DocumentJpaEntity(document.id(), document.documentType().name(),
 				document.owner().ownerType().name(), document.owner().ownerId(), document.documentNumber().value(),
 				document.issuingEntity(), document.validity().issueDate(), document.validity().expirationDate(),
-				document.status().name(), licenseCategory, document.createdAt(), document.updatedAt());
+				document.status().name(), licenseCategory, document.previousDocumentId(), document.createdAt(),
+				document.updatedAt());
 	}
 
 	static Document toDomain(DocumentJpaEntity entity) {
