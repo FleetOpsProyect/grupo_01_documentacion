@@ -5,6 +5,7 @@ import java.util.UUID;
 import co.edu.univalle.fleetops.document.service.application.port.in.DocumentView;
 import co.edu.univalle.fleetops.document.service.application.port.in.RegisterDocumentCommand;
 import co.edu.univalle.fleetops.document.service.application.port.in.CancelDocumentCommand;
+import co.edu.univalle.fleetops.document.service.application.port.in.RenewDocumentCommand;
 import co.edu.univalle.fleetops.document.service.domain.model.DocumentTypeCode;
 import co.edu.univalle.fleetops.document.service.domain.model.OwnerType;
 
@@ -37,6 +38,11 @@ final class DocumentRestMapper {
 		String reason = (request == null) ? null : request.reason();
 
 		return new CancelDocumentCommand(documentId, reason);
+	}
+
+	static RenewDocumentCommand toCommand(UUID documentId, RenewDocumentRequest request) {
+		return new RenewDocumentCommand(documentId, request.documentNumber(), request.issuingEntity(),
+				request.issueDate(), request.expirationDate(), request.licenseCategory());
 	}
 
 	static DocumentResponse toResponse(DocumentView view) {

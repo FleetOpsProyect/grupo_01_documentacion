@@ -24,6 +24,7 @@ import co.edu.univalle.fleetops.document.service.application.port.in.ComplianceV
 import co.edu.univalle.fleetops.document.service.application.port.in.ComplianceParameterException;
 import co.edu.univalle.fleetops.document.service.application.port.in.GetDocumentUseCase;
 import co.edu.univalle.fleetops.document.service.application.port.in.RegisterDocumentUseCase;
+import co.edu.univalle.fleetops.document.service.application.port.in.RenewDocumentUseCase;
 import co.edu.univalle.fleetops.document.service.domain.model.DocumentNumber;
 import co.edu.univalle.fleetops.document.service.domain.model.OwnerRef;
 import co.edu.univalle.fleetops.document.service.domain.model.OwnerType;
@@ -50,6 +51,7 @@ public class DocumentController {
 	private final ListDocumentsUseCase listDocuments;
 	private final CancelDocumentUseCase cancelDocument;
 	private final CorrectDocumentUseCase correctDocument;
+	private final RenewDocumentUseCase renewDocument;
 
 	public DocumentController(
 			RegisterDocumentUseCase registerDocument,
@@ -57,7 +59,8 @@ public class DocumentController {
 			ComplianceUseCase compliance,
 			ListDocumentsUseCase listDocuments,
 			CancelDocumentUseCase cancelDocument,
-			CorrectDocumentUseCase correctDocument) {
+			CorrectDocumentUseCase correctDocument,
+			RenewDocumentUseCase renewDocument) {
 
 		this.registerDocument = registerDocument;
 		this.getDocument = getDocument;
@@ -65,6 +68,7 @@ public class DocumentController {
 		this.listDocuments = listDocuments;
 		this.cancelDocument = cancelDocument;
 		this.correctDocument = correctDocument;
+		this.renewDocument = renewDocument;
 	}
 
 	@GetMapping("/compliance")
@@ -102,6 +106,22 @@ public class DocumentController {
 		DocumentView view = this.registerDocument.register(DocumentRestMapper.toCommand(request));
 		log.info("Documento registrado document_id={} document_type={} owner_type={} document_number={} status={}",
 				view.documentId(), view.documentType(), view.ownerType(),
+				new DocumentNumber(view.documentNumber()).masked(), view.status());
+		return ResponseEntity.created(URI.create("/documents/" + view.documentId()))
+				.body(DocumentRestMapper.toResponse(view));
+	}
+
+	/**
+	 * Renueva un documento conservando el anterior como historial (HU-DOC-05). Responde 201 con Location del
+	 * documento nuevo. El id se declara como UUID antes del cuerpo para que un id inválido responda 400 aunque el
+	 * cuerpo tampoco sea válido.
+	 */
+	@PostMapping("/{id}/renewals")
+	public ResponseEntity<DocumentResponse> renew(@PathVariable("id") UUID documentId,
+			@Valid @RequestBody RenewDocumentRequest request) {
+		DocumentView view = this.renewDocument.renew(DocumentRestMapper.toCommand(documentId, request));
+		log.info("Documento renovado document_id={} previous_document_id={} document_type={} document_number={} "
+				+ "status={}", view.documentId(), view.previousDocumentId(), view.documentType(),
 				new DocumentNumber(view.documentNumber()).masked(), view.status());
 		return ResponseEntity.created(URI.create("/documents/" + view.documentId()))
 				.body(DocumentRestMapper.toResponse(view));

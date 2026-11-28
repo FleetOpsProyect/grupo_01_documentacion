@@ -20,6 +20,7 @@ import co.edu.univalle.fleetops.document.service.application.port.in.CancelDocum
 import co.edu.univalle.fleetops.document.service.application.port.in.ComplianceUseCase;
 import co.edu.univalle.fleetops.document.service.application.port.in.CorrectDocumentCommand;
 import co.edu.univalle.fleetops.document.service.application.port.in.CorrectDocumentUseCase;
+import co.edu.univalle.fleetops.document.service.application.port.in.RenewDocumentUseCase;
 import co.edu.univalle.fleetops.document.service.application.port.in.DocumentView;
 import co.edu.univalle.fleetops.document.service.application.port.in.GetDocumentUseCase;
 import co.edu.univalle.fleetops.document.service.application.port.in.ListDocumentsUseCase;
@@ -87,6 +88,9 @@ class DocumentCorrectionControllerTest {
 
 	@MockitoBean
 	private CorrectDocumentUseCase correctDocument;
+
+	@MockitoBean
+	private RenewDocumentUseCase renewDocument;
 
 	private static DocumentView correctedSoatView() {
 		return new DocumentView(
