@@ -32,6 +32,7 @@ import co.edu.univalle.fleetops.document.service.domain.exception.ResourceNotFou
 import co.edu.univalle.fleetops.document.service.application.port.in.ComplianceParameterException;
 import co.edu.univalle.fleetops.document.service.application.port.in.InvalidQueryParameterException;
 import co.edu.univalle.fleetops.document.service.domain.exception.InvalidCancellationReasonException;
+import co.edu.univalle.fleetops.document.service.domain.exception.InvalidCorrectionFieldException;
 
 /**
  * Traduce las excepciones a Problem Details (RFC 9457) siguiendo las convenciones del DAS sec. 7: 400 para
@@ -62,6 +63,21 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 		body.setProperty(DETAILS_PROPERTY, List.of(
 				Map.of("campo", "reason",
 						"mensaje", "Debe tener entre 10 y 200 caracteres")));
+
+		return body;
+	}
+
+	@ExceptionHandler(InvalidCorrectionFieldException.class)
+	ProblemDetail handleInvalidCorrectionField(InvalidCorrectionFieldException ex) {
+
+		ProblemDetail body = problem(HttpStatus.UNPROCESSABLE_CONTENT,
+				"Datos inválidos", ex.getMessage());
+
+		body.setType(URI.create("about:blank"));
+
+		body.setProperty(DETAILS_PROPERTY, List.of(
+				Map.of("campo", ex.field(),
+						"mensaje", ex.fieldMessage())));
 
 		return body;
 	}

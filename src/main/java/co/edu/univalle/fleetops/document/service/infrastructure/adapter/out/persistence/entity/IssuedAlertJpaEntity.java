@@ -12,7 +12,7 @@ import org.hibernate.annotations.Immutable;
 
 /**
  * Tabla {@code document.issued_alerts}: umbrales ya emitidos por documento (HU-DOC-06, ADR-DOC-02 y ADR-DOC-03).
- * Solo se insertan filas.
+ * Las filas no se actualizan; se insertan o eliminan al reiniciar los umbrales por una corrección (HU-DOC-04).
  */
 @Entity
 @Immutable

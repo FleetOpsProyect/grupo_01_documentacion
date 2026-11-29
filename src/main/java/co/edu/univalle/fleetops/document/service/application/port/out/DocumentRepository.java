@@ -69,6 +69,18 @@ public interface DocumentRepository {
 	void updateCancellation(Document document);
 
 	/**
+	 * Persiste la corrección de un documento existente (HU-DOC-04).
+	 *
+	 * Requiere que el documento haya sido bloqueado previamente
+	 * dentro de la misma transacción.
+	 *
+	 * @param document documento corregido
+	 * @throws co.edu.univalle.fleetops.document.service.domain.exception.DomainConflictException
+	 * si el número corregido ya está reservado por otro documento
+	 */
+	void updateCorrection(Document document);
+
+	/**
 	 * Consulta documentos aplicando filtros y paginación (HU-DOC-03).
 	 *
 	 * @param query filtros y paginación solicitados

@@ -45,4 +45,9 @@ public class IssuedAlertPersistenceAdapter implements IssuedAlertRepository {
 				new IssuedAlertJpaEntity(this.idGenerator.newId(), documentId, thresholdDays, outboxEventId, issuedAt));
 	}
 
+	@Override
+	public void reset(UUID documentId) {
+		this.repository.deleteAlertsByDocumentId(documentId);
+	}
+
 }

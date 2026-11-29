@@ -46,6 +46,8 @@ import co.edu.univalle.fleetops.document.service.application.port.in.ListDocumen
 import co.edu.univalle.fleetops.document.service.application.service.ListDocumentsService;
 import co.edu.univalle.fleetops.document.service.application.port.in.CancelDocumentUseCase;
 import co.edu.univalle.fleetops.document.service.application.service.CancelDocumentService;
+import co.edu.univalle.fleetops.document.service.application.port.in.CorrectDocumentUseCase;
+import co.edu.univalle.fleetops.document.service.application.service.CorrectDocumentService;
 
 /**
  * Composition Root: cablea de forma explícita los puertos con sus adaptadores y los casos de uso con sus
@@ -124,6 +126,25 @@ public class CoreConfiguration {
 				documents, auditLog, correlationIds, businessClock);
 
 		return new TransactionalCancelDocumentUseCase(service,
+				new TransactionTemplate(transactionManager));
+	}
+
+	/**
+	 * HU-DOC-04: corrección de documentos.
+	 * Solo se expone el decorador transaccional
+	 * como implementación del puerto.
+	 */
+	@Bean
+	CorrectDocumentUseCase correctDocumentUseCase(DocumentTypeRepository documentTypes, DocumentRepository documents,
+			IssuedAlertRepository issuedAlerts, AuditLogRepository auditLog, OutboxRepository outbox,
+			IdGenerator idGenerator, CorrelationIdProvider correlationIds, BusinessClock businessClock,
+			DocumentStatusCalculator statusCalculator, PlatformTransactionManager transactionManager) {
+
+		CorrectDocumentService service = new CorrectDocumentService(documentTypes, documents, issuedAlerts,
+				auditLog, outbox, idGenerator, correlationIds, businessClock, statusCalculator);
+
+		return new TransactionalCorrectDocumentUseCase(
+				service,
 				new TransactionTemplate(transactionManager));
 	}
 

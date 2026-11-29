@@ -17,6 +17,8 @@ import co.edu.univalle.fleetops.document.service.domain.model.LicenseCategory;
 import co.edu.univalle.fleetops.document.service.domain.model.OwnerRef;
 import co.edu.univalle.fleetops.document.service.domain.model.OwnerType;
 import co.edu.univalle.fleetops.document.service.domain.model.ValidityPeriod;
+import co.edu.univalle.fleetops.document.service.domain.event.DocumentRenewed;
+import co.edu.univalle.fleetops.document.service.domain.event.RenewalOrigin;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -137,6 +139,80 @@ class OutboxEnvelopeMapperTest {
 	@SuppressWarnings("unchecked")
 	private static Map<String, Object> data(Map<String, Object> envelope) {
 		return (Map<String, Object>) envelope.get("data");
+	}
+
+	@Test
+	void should_build_the_envelope_of_document_renewed_from_correction() {
+		// Arrange
+		DocumentRenewed event = new DocumentRenewed(
+				DOCUMENT_ID, DOCUMENT_ID, RenewalOrigin.CORRECTION,
+				DocumentTypeCode.SOAT, VEHICLE,
+				LocalDate.of(2026, 10, 20),
+				LocalDate.of(2027, 10, 20), NOW);
+
+		// Act
+		Map<String, Object> envelope = OutboxEnvelopeMapper.envelope(
+				EVENT_ID, event, CORRELATION_ID, BOGOTA);
+
+		// Assert
+		assertThat(OutboxEnvelopeMapper.eventTypeOf(event))
+				.isEqualTo("document_renewed_event");
+
+		assertThat(envelope).containsOnlyKeys(
+				"event_id", "event_type", "occurred_at",
+				"source", "correlation_id", "data");
+
+		assertThat(envelope)
+				.containsEntry("event_id", EVENT_ID.toString())
+				.containsEntry("event_type", "document_renewed_event")
+				.containsEntry("occurred_at", "2026-10-26T10:04:05-05:00")
+				.containsEntry("source", "document")
+				.containsEntry("correlation_id", CORRELATION_ID.toString());
+
+		assertThat(data(envelope)).containsExactly(
+				Map.entry("document_id", DOCUMENT_ID.toString()),
+				Map.entry("previous_document_id", DOCUMENT_ID.toString()),
+				Map.entry("origin", "CORRECTION"),
+				Map.entry("document_type", "SOAT"),
+				Map.entry("owner_type", "VEHICLE"),
+				Map.entry("owner_id", VEHICLE.ownerId().toString()),
+				Map.entry("previous_expiration_date", "2026-10-20"),
+				Map.entry("new_expiration_date", "2027-10-20"));
+	}
+
+	@Test
+	void should_build_the_envelope_of_document_renewed_from_renewal() {
+		// Arrange
+		UUID previousDocumentId =
+				UUID.fromString("01960000-0000-7000-8000-000000000002");
+
+		OwnerRef driver = new OwnerRef(OwnerType.DRIVER,
+				UUID.fromString("01960000-0000-7000-8000-000000000101"));
+
+		DocumentRenewed event = new DocumentRenewed(
+				DOCUMENT_ID, previousDocumentId, RenewalOrigin.RENEWAL,
+				DocumentTypeCode.DRIVER_LICENSE, driver,
+				LocalDate.of(2026, 10, 20),
+				LocalDate.of(2031, 10, 20), NOW);
+
+		// Act
+		Map<String, Object> envelope = OutboxEnvelopeMapper.envelope(
+				EVENT_ID, event, null, BOGOTA);
+
+		// Assert
+		assertThat(envelope)
+				.containsEntry("event_type", "document_renewed_event")
+				.containsEntry("correlation_id", null);
+
+		assertThat(data(envelope)).containsExactly(
+				Map.entry("document_id", DOCUMENT_ID.toString()),
+				Map.entry("previous_document_id", previousDocumentId.toString()),
+				Map.entry("origin", "RENEWAL"),
+				Map.entry("document_type", "DRIVER_LICENSE"),
+				Map.entry("owner_type", "DRIVER"),
+				Map.entry("owner_id", driver.ownerId().toString()),
+				Map.entry("previous_expiration_date", "2026-10-20"),
+				Map.entry("new_expiration_date", "2031-10-20"));
 	}
 
 }

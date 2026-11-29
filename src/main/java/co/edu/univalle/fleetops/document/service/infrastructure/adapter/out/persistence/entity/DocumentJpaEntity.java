@@ -175,4 +175,28 @@ public class DocumentJpaEntity {
 		this.cancelledAt = cancelledAt;
 	}
 
+	/**
+	 * Aplica los datos de corrección validados por el dominio (HU-DOC-04).
+	 *
+	 * @param documentNumber número corregido
+	 * @param issuingEntity entidad emisora corregida
+	 * @param issueDate fecha de emisión resultante
+	 * @param expirationDate fecha de vencimiento resultante
+	 * @param licenseCategory categoría de licencia resultante
+	 * @param status estado resultante
+	 * @param updatedAt instante de corrección
+	 */
+	public void applyCorrection(String documentNumber, String issuingEntity, LocalDate issueDate,
+								LocalDate expirationDate, String licenseCategory,
+								String status, Instant updatedAt) {
+
+		this.documentNumber = documentNumber;
+		this.issuingEntity = issuingEntity;
+		this.issueDate = issueDate;
+		this.expirationDate = expirationDate;
+		this.licenseCategory = licenseCategory;
+
+		changeStatus(status, updatedAt);
+	}
+
 }

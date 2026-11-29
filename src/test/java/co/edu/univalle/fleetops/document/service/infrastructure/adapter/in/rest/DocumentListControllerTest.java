@@ -26,6 +26,7 @@ import co.edu.univalle.fleetops.document.service.domain.model.DocumentStatus;
 import co.edu.univalle.fleetops.document.service.domain.model.DocumentTypeCode;
 import co.edu.univalle.fleetops.document.service.domain.model.OwnerType;
 import co.edu.univalle.fleetops.document.service.application.port.in.CancelDocumentUseCase;
+import co.edu.univalle.fleetops.document.service.application.port.in.CorrectDocumentUseCase;
 
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
@@ -68,6 +69,9 @@ class DocumentListControllerTest {
 
 	@MockitoBean
 	private CancelDocumentUseCase cancelDocument;
+
+	@MockitoBean
+	private CorrectDocumentUseCase correctDocument;
 
 	@Test
 	void should_return_documents_with_default_pagination() throws Exception {
