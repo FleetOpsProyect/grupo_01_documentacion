@@ -11,6 +11,7 @@ import co.edu.univalle.fleetops.document.service.application.port.in.PageQuery;
 import co.edu.univalle.fleetops.document.service.application.port.in.PageResult;
 import co.edu.univalle.fleetops.document.service.domain.model.Document;
 import co.edu.univalle.fleetops.document.service.domain.model.DocumentNumber;
+import co.edu.univalle.fleetops.document.service.domain.model.DocumentRenewal;
 import co.edu.univalle.fleetops.document.service.domain.model.DocumentStatus;
 import co.edu.univalle.fleetops.document.service.domain.model.DocumentTypeCode;
 import co.edu.univalle.fleetops.document.service.domain.model.OwnerRef;
@@ -79,6 +80,15 @@ public interface DocumentRepository {
 	 * si el número corregido ya está reservado por otro documento
 	 */
 	void updateCorrection(Document document);
+
+	/**
+	 * Guarda una renovación (HU-DOC-05): primero pasa el anterior a REPLACED y después inserta el documento nuevo,
+	 * en ese orden, porque la base de datos exige que el anterior ya esté reemplazado (ADR-DOC-11). Requiere que el
+	 * anterior se haya leído con {@link #findByIdForUpdate(UUID)} en la misma transacción.
+	 * @throws co.edu.univalle.fleetops.document.service.domain.exception.DomainConflictException si la base de
+	 * datos rechaza la renovación por unicidad
+	 */
+	void saveRenewal(DocumentRenewal renewal);
 
 	/**
 	 * Consulta documentos aplicando filtros y paginación (HU-DOC-03).

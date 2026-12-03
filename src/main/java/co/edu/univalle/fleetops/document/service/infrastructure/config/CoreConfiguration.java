@@ -16,6 +16,7 @@ import co.edu.univalle.fleetops.document.service.application.port.out.EligibleOw
 import co.edu.univalle.fleetops.document.service.application.port.in.EvaluateDocumentExpirationUseCase;
 import co.edu.univalle.fleetops.document.service.application.port.in.ExpiringSoonUseCase;
 import co.edu.univalle.fleetops.document.service.application.port.in.RegisterDocumentUseCase;
+import co.edu.univalle.fleetops.document.service.application.port.in.RenewDocumentUseCase;
 import co.edu.univalle.fleetops.document.service.application.port.in.SyncOwnerReplicaUseCase;
 import co.edu.univalle.fleetops.document.service.application.port.out.AuditLogRepository;
 import co.edu.univalle.fleetops.document.service.application.port.out.BusinessClock;
@@ -34,6 +35,7 @@ import co.edu.univalle.fleetops.document.service.application.service.ValidityChe
 import co.edu.univalle.fleetops.document.service.application.service.EvaluateDocumentExpirationService;
 import co.edu.univalle.fleetops.document.service.application.service.ExpiringSoonService;
 import co.edu.univalle.fleetops.document.service.application.service.RegisterDocumentService;
+import co.edu.univalle.fleetops.document.service.application.service.RenewDocumentService;
 import co.edu.univalle.fleetops.document.service.application.service.SyncOwnerReplicaService;
 import co.edu.univalle.fleetops.document.service.domain.service.AlertThresholdPolicy;
 import co.edu.univalle.fleetops.document.service.domain.service.DocumentStatusCalculator;
@@ -146,6 +148,19 @@ public class CoreConfiguration {
 		return new TransactionalCorrectDocumentUseCase(
 				service,
 				new TransactionTemplate(transactionManager));
+	}
+
+	/**
+	 * HU-DOC-05. Solo se expone el decorador transaccional como implementación del puerto.
+	 */
+	@Bean
+	RenewDocumentUseCase renewDocumentUseCase(DocumentTypeRepository documentTypes, DocumentRepository documents,
+			AuditLogRepository auditLog, OutboxRepository outbox, IdGenerator idGenerator,
+			CorrelationIdProvider correlationIds, BusinessClock businessClock,
+			DocumentStatusCalculator statusCalculator, PlatformTransactionManager transactionManager) {
+		RenewDocumentService service = new RenewDocumentService(documentTypes, documents, auditLog, outbox,
+				idGenerator, correlationIds, businessClock, statusCalculator);
+		return new TransactionalRenewDocumentUseCase(service, new TransactionTemplate(transactionManager));
 	}
 
 	/**

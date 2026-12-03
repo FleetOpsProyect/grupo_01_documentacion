@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 import co.edu.univalle.fleetops.document.service.domain.model.Document;
+import co.edu.univalle.fleetops.document.service.domain.model.DocumentRenewal;
 import co.edu.univalle.fleetops.document.service.domain.model.DocumentStatus;
 
 /**
@@ -17,6 +18,13 @@ public interface AuditLogRepository {
 	 * @param correlationId correlación de la petición; vacío fuera de una petición HTTP
 	 */
 	void recordRegistration(Document document, UUID correlationId);
+
+	/**
+	 * Registra una renovación (HU-DOC-05): REPLACED en el documento anterior, con su estado antes y después, y
+	 * RENEWED en el documento nuevo, con sus datos y el documento que reemplaza.
+	 * @param correlationId correlación de la petición
+	 */
+	void recordRenewal(DocumentRenewal renewal, UUID correlationId);
 
 	/**
 	 * Registra la acción STATUS_CHANGED cuando el job de vigencia guarda un estado nuevo (HU-DOC-06, criterio 6).

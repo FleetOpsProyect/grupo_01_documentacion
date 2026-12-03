@@ -28,6 +28,7 @@ import co.edu.univalle.fleetops.document.service.domain.model.DocumentStatus;
 import co.edu.univalle.fleetops.document.service.domain.model.DocumentTypeCode;
 import co.edu.univalle.fleetops.document.service.domain.model.OwnerType;
 import co.edu.univalle.fleetops.document.service.application.port.in.CorrectDocumentUseCase;
+import co.edu.univalle.fleetops.document.service.application.port.in.RenewDocumentUseCase;
 
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
@@ -83,6 +84,9 @@ class DocumentCancellationControllerTest {
 
 	@MockitoBean
 	private CorrectDocumentUseCase correctDocument;
+
+	@MockitoBean
+	private RenewDocumentUseCase renewDocument;
 
 	@Test
 	void should_respond_200_when_document_is_cancelled() throws Exception {

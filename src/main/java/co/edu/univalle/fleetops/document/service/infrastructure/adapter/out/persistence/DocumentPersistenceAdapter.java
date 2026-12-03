@@ -19,6 +19,7 @@ import co.edu.univalle.fleetops.document.service.application.port.out.DocumentRe
 import co.edu.univalle.fleetops.document.service.domain.exception.DomainConflictException;
 import co.edu.univalle.fleetops.document.service.domain.model.Document;
 import co.edu.univalle.fleetops.document.service.domain.model.DocumentNumber;
+import co.edu.univalle.fleetops.document.service.domain.model.DocumentRenewal;
 import co.edu.univalle.fleetops.document.service.domain.model.DocumentStatus;
 import co.edu.univalle.fleetops.document.service.domain.model.DocumentTypeCode;
 import co.edu.univalle.fleetops.document.service.domain.model.OwnerRef;
@@ -40,6 +41,8 @@ public class DocumentPersistenceAdapter implements DocumentRepository {
 	static final String UK_TYPE_NUMBER = "uk_documents_type_number";
 
 	static final String UK_ONE_ACTIVE_PER_OWNER_TYPE = "uk_documents_one_active_per_owner_type";
+
+	static final String UK_PREVIOUS_DOCUMENT = "uk_documents_previous_document";
 
 	private static final List<String> ACTIVE_STATUSES = Arrays.stream(DocumentStatus.values())
 		.filter(DocumentStatus::isActive)
@@ -125,6 +128,20 @@ public class DocumentPersistenceAdapter implements DocumentRepository {
 		}
 		catch (DataIntegrityViolationException ex) {
 			throw translateCorrection(ex);
+		}
+	}
+
+	@Override
+	public void saveRenewal(DocumentRenewal renewal) {
+		Document replaced = renewal.replaced();
+		try {
+			updateStatus(replaced.id(), replaced.status(), replaced.updatedAt());
+			// Hibernate ejecuta los INSERT antes que los UPDATE; sin este flush el trigger vería el anterior activo
+			this.repository.flush();
+			this.repository.saveAndFlush(DocumentPersistenceMapper.toEntity(renewal.renewed()));
+		}
+		catch (DataIntegrityViolationException ex) {
+			throw translateRenewal(ex);
 		}
 	}
 
@@ -241,6 +258,17 @@ public class DocumentPersistenceAdapter implements DocumentRepository {
 					"Ya existe un documento con ese tipo y número");
 		}
 
+		return ex;
+	}
+
+	private static RuntimeException translateRenewal(DataIntegrityViolationException ex) {
+		String constraint = ConstraintViolations.constraintName(ex);
+		if (UK_TYPE_NUMBER.equals(constraint)) {
+			return Document.renewalNumberConflict();
+		}
+		if (UK_PREVIOUS_DOCUMENT.equals(constraint)) {
+			return Document.notRenewableStatusConflict();
+		}
 		return ex;
 	}
 

@@ -19,6 +19,7 @@ import co.edu.univalle.fleetops.document.service.application.port.in.DocumentVie
 import co.edu.univalle.fleetops.document.service.application.port.in.GetDocumentUseCase;
 import co.edu.univalle.fleetops.document.service.application.port.in.ListDocumentQuery;
 import co.edu.univalle.fleetops.document.service.application.port.in.ListDocumentsUseCase;
+import co.edu.univalle.fleetops.document.service.application.port.in.RenewDocumentUseCase;
 import co.edu.univalle.fleetops.document.service.application.port.in.PageQuery;
 import co.edu.univalle.fleetops.document.service.application.port.in.PageResult;
 import co.edu.univalle.fleetops.document.service.application.port.in.RegisterDocumentUseCase;
@@ -72,6 +73,9 @@ class DocumentListControllerTest {
 
 	@MockitoBean
 	private CorrectDocumentUseCase correctDocument;
+
+	@MockitoBean
+	private RenewDocumentUseCase renewDocument;
 
 	@Test
 	void should_return_documents_with_default_pagination() throws Exception {

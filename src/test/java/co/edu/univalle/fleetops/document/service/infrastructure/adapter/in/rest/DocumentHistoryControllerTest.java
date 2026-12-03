@@ -21,6 +21,7 @@ import co.edu.univalle.fleetops.document.service.application.port.in.ComplianceU
 import co.edu.univalle.fleetops.document.service.application.port.in.ListDocumentsUseCase;
 import co.edu.univalle.fleetops.document.service.application.port.in.CancelDocumentUseCase;
 import co.edu.univalle.fleetops.document.service.application.port.in.CorrectDocumentUseCase;
+import co.edu.univalle.fleetops.document.service.application.port.in.RenewDocumentUseCase;
 
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.BDDMockito.given;
@@ -54,6 +55,9 @@ class DocumentHistoryControllerTest {
 
 	@MockitoBean
 	private CorrectDocumentUseCase correctDocument;
+
+	@MockitoBean
+	private RenewDocumentUseCase renewDocument;
 
 	@Test
 	void should_return_historical_fields_when_document_is_cancelled()

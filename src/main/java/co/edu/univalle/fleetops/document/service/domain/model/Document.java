@@ -258,6 +258,74 @@ public final class Document {
 		return corrected;
 	}
 
+	/**
+	 * Renueva este documento (HU-DOC-05): lo deja en REPLACED y crea el documento nuevo con previous_document_id,
+	 * el mismo tipo y propietario, su estado calculado con la regla única y {@link DocumentRenewed} pendiente. Este
+	 * documento no cambia; el resultado trae las dos versiones. La unicidad del número la valida antes el servicio de
+	 * aplicación (criterio 6); la regla de documento activo único no aplica (criterio 3).
+	 *
+	 * @param registration datos del documento nuevo; su propietario es el de este documento
+	 * @param rules reglas del tipo leídas del catálogo
+	 * @param calculator regla única de estado
+	 * @param today fecha de negocio
+	 * @param now instante actual en UTC
+	 * @throws DomainConflictException si este documento está REPLACED o CANCELLED (409)
+	 * @throws BusinessRuleViolationException si el tipo no se renueva o los datos no cumplen sus reglas (422)
+	 */
+	public DocumentRenewal renew(DocumentRegistration registration, DocumentTypeRules rules,
+			DocumentStatusCalculator calculator, LocalDate today, Instant now) {
+		Objects.requireNonNull(registration, "registration");
+		Objects.requireNonNull(rules, "rules");
+		Objects.requireNonNull(calculator, "calculator");
+		Objects.requireNonNull(today, "today");
+		Objects.requireNonNull(now, "now");
+		if (!registration.owner().equals(this.owner) || rules.code() != this.documentType) {
+			throw new IllegalArgumentException("La renovación conserva el tipo y el propietario del documento");
+		}
+		if (!this.status.isActive()) {
+			throw notRenewableStatusConflict();
+		}
+		checkRenewable(rules);
+		checkExpirationMatchesType(rules, registration.validity());
+		checkLicenseCategory(rules, this.owner, registration.licenseCategory());
+		String issuingEntity = requireIssuingEntity(registration.issuingEntity());
+		checkRenewalDates(registration.validity(), today);
+
+		DocumentStatus status = calculator.evaluate(registration.validity().expirationDate(), today).status();
+		Document renewed = new Document(registration, this.documentType, issuingEntity, status, now, now, this.id,
+				null, null);
+		renewed.domainEvents.add(new DocumentRenewed(renewed.id, this.id, RenewalOrigin.RENEWAL, this.documentType,
+				this.owner, this.validity.expirationDate(), renewed.validity.expirationDate(), now));
+		Document replaced = new Document(new DocumentRegistration(this.id, this.owner, this.documentNumber,
+				this.issuingEntity, this.validity, this.licenseCategory), this.documentType, this.issuingEntity,
+				DocumentStatus.REPLACED, this.createdAt, now, this.previousDocumentId, this.cancellationReason,
+				this.cancelledAt);
+		return new DocumentRenewal(this.status, replaced, renewed);
+	}
+
+	private static void checkRenewable(DocumentTypeRules rules) {
+		if (rules.renewable()) {
+			return;
+		}
+		if (rules.code() == DocumentTypeCode.PROPERTY_CARD) {
+			throw new BusinessRuleViolationException("La tarjeta de propiedad no se renueva");
+		}
+		throw new BusinessRuleViolationException("El tipo de documento " + rules.code() + " no se renueva");
+	}
+
+	private void checkRenewalDates(ValidityPeriod validity, LocalDate today) {
+		if (validity.issueDate().isAfter(today)) {
+			throw new BusinessRuleViolationException("La fecha de emisión no puede ser futura");
+		}
+		if (!validity.expirationDate().isAfter(this.validity.expirationDate())) {
+			throw new BusinessRuleViolationException(
+					"La nueva fecha de vencimiento debe ser posterior a la del documento anterior");
+		}
+		if (!validity.expirationDate().isAfter(today)) {
+			throw new BusinessRuleViolationException("La nueva fecha de vencimiento debe ser futura");
+		}
+	}
+
 	private static void checkTypeIsActive(DocumentTypeRules rules) {
 		if (!rules.active()) {
 			throw new BusinessRuleViolationException("El tipo de documento " + rules.code() + " no está habilitado");
@@ -386,6 +454,21 @@ public final class Document {
 		}
 		return new DomainConflictException(
 				"El propietario ya tiene un documento " + documentType + " activo. Para cambiarlo use la renovación");
+	}
+
+	/**
+	 * Conflicto de una renovación cuyo document_number ya usa otro documento no anulado del mismo tipo (HU-DOC-05,
+	 * criterios 6 y 7). Lo usan la validación del servicio y la traducción del índice único.
+	 */
+	public static DomainConflictException renewalNumberConflict() {
+		return new DomainConflictException("Ya existe un documento con ese tipo y número");
+	}
+
+	/**
+	 * Conflicto de una renovación sobre un documento REPLACED o CANCELLED (HU-DOC-05, criterio 6).
+	 */
+	public static DomainConflictException notRenewableStatusConflict() {
+		return new DomainConflictException("Solo se pueden renovar documentos vigentes, por vencer o vencidos");
 	}
 
 	/**
