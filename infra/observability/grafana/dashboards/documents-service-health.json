@@ -14,7 +14,7 @@
   },
   "refresh": "30s",
   "schemaVersion": 41,
-  "version": 4,
+  "version": 7,
   "editable": false,
   "graphTooltip": 1,
   "panels": [
@@ -154,11 +154,23 @@
               }
             ]
           },
-          "mappings": [],
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "Sin datos",
+                  "color": "#8e8e8e",
+                  "index": 9
+                }
+              }
+            }
+          ],
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "0",
+          "noValue": "Sin datos",
           "decimals": 0
         },
         "overrides": []
@@ -202,8 +214,8 @@
           "expr": "(sum(rate(http_server_requests_seconds_count{application=\"fleetops-document-service\", uri!=\"/health\", status=~\"5..\"}[5m])) or vector(0)) / clamp_min(sum(rate(http_server_requests_seconds_count{application=\"fleetops-document-service\", uri!=\"/health\"}[5m])), 1e-9) * 100",
           "refId": "A",
           "legendFormat": "",
-          "range": true,
-          "instant": false
+          "range": false,
+          "instant": true
         }
       ],
       "fieldConfig": {
@@ -226,11 +238,23 @@
               }
             ]
           },
-          "mappings": [],
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "Sin datos",
+                  "color": "#8e8e8e",
+                  "index": 9
+                }
+              }
+            }
+          ],
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "0",
+          "noValue": "Sin datos",
           "decimals": 2
         },
         "overrides": []
@@ -244,7 +268,7 @@
           "values": false
         },
         "colorMode": "background",
-        "graphMode": "area",
+        "graphMode": "none",
         "textMode": "value",
         "justifyMode": "center",
         "orientation": "auto"
@@ -274,8 +298,8 @@
           "expr": "histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{application=\"fleetops-document-service\", uri!=\"/health\"}[5m])))",
           "refId": "A",
           "legendFormat": "",
-          "range": true,
-          "instant": false
+          "range": false,
+          "instant": true
         }
       ],
       "fieldConfig": {
@@ -298,7 +322,19 @@
               }
             ]
           },
-          "mappings": [],
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "Sin tráfico",
+                  "color": "#8e8e8e",
+                  "index": 9
+                }
+              }
+            }
+          ],
           "color": {
             "mode": "thresholds"
           },
@@ -315,7 +351,7 @@
           "values": false
         },
         "colorMode": "background",
-        "graphMode": "area",
+        "graphMode": "none",
         "textMode": "value",
         "justifyMode": "center",
         "orientation": "auto"
@@ -365,11 +401,23 @@
               }
             ]
           },
-          "mappings": [],
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "Sin datos",
+                  "color": "#8e8e8e",
+                  "index": 9
+                }
+              }
+            }
+          ],
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "0",
+          "noValue": "Sin datos",
           "decimals": 0
         },
         "overrides": []
@@ -774,10 +822,14 @@
         "overrides": [
           {
             "matcher": {
-              "id": "byName",
-              "options": "¿Corrió? (26 h)"
+              "id": "byFrameRefID",
+              "options": "A"
             },
             "properties": [
+              {
+                "id": "displayName",
+                "value": "¿Corrió en las últimas 26 h?"
+              },
               {
                 "id": "mappings",
                 "value": [
@@ -809,10 +861,38 @@
           },
           {
             "matcher": {
-              "id": "byName",
-              "options": "Fallidos"
+              "id": "byFrameRefID",
+              "options": "B"
             },
             "properties": [
+              {
+                "id": "displayName",
+                "value": "Documentos evaluados"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Alertas emitidas"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "D"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Documentos con fallo"
+              },
               {
                 "id": "thresholds",
                 "value": {
