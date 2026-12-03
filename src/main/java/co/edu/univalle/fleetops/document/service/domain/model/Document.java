@@ -11,8 +11,11 @@ import co.edu.univalle.fleetops.document.service.domain.event.DocumentExpired;
 import co.edu.univalle.fleetops.document.service.domain.event.DocumentRegistered;
 import co.edu.univalle.fleetops.document.service.domain.event.DomainEvent;
 import co.edu.univalle.fleetops.document.service.domain.exception.BusinessRuleViolationException;
+import co.edu.univalle.fleetops.document.service.domain.exception.InvalidCancellationReasonException;
 import co.edu.univalle.fleetops.document.service.domain.exception.DomainConflictException;
 import co.edu.univalle.fleetops.document.service.domain.service.DocumentStatusCalculator;
+import co.edu.univalle.fleetops.document.service.domain.event.DocumentRenewed;
+import co.edu.univalle.fleetops.document.service.domain.event.RenewalOrigin;
 
 /**
  * Aggregate Root: documento legal de un vehículo o un conductor (DAS sec. 6). Es la única entidad de negocio del
@@ -25,6 +28,10 @@ import co.edu.univalle.fleetops.document.service.domain.service.DocumentStatusCa
 public final class Document {
 
 	static final int ISSUING_ENTITY_MAX_LENGTH = 150;
+
+	private static final int CANCELLATION_REASON_MIN_LENGTH = 10;
+
+	private static final int CANCELLATION_REASON_MAX_LENGTH = 200;
 
 	private final UUID id;
 
@@ -143,6 +150,114 @@ public final class Document {
 				cancelledAt);
 	}
 
+	/**
+	 * Anula un documento registrado por error (HU-DOC-04).
+	 *
+	 * @param reason motivo de anulación
+	 * @param now instante actual en UTC
+	 * @return documento anulado con el mismo identificador
+	 */
+	public Document cancel(String reason, Instant now) {
+		checkModifiableState();
+
+		String cancellationReason = requireCancellationReason(reason);
+
+		Objects.requireNonNull(now, "now");
+
+		DocumentRegistration registration = new DocumentRegistration(
+				this.id,
+				this.owner,
+				this.documentNumber,
+				this.issuingEntity,
+				this.validity,
+				this.licenseCategory);
+
+		return Document.reconstitute(
+				registration,
+				this.documentType,
+				DocumentStatus.CANCELLED,
+				this.createdAt,
+				now,
+				this.previousDocumentId,
+				cancellationReason,
+				now);
+	}
+
+	/**
+	 * Corrige parcialmente los datos de un documento (HU-DOC-04).
+	 *
+	 * @param correction campos que se desean corregir
+	 * @param rules reglas del tipo de documento
+	 * @param calculator regla única de estado
+	 * @param today fecha de negocio
+	 * @param now instante actual en UTC
+	 * @return documento corregido con el mismo identificador
+	 */
+	public Document correct(DocumentCorrection correction,
+							DocumentTypeRules rules,
+							DocumentStatusCalculator calculator,
+							LocalDate today, Instant now) {
+
+		checkModifiableState();
+
+		Objects.requireNonNull(correction, "correction");
+		Objects.requireNonNull(rules, "rules");
+		Objects.requireNonNull(calculator, "calculator");
+		Objects.requireNonNull(today, "today");
+		Objects.requireNonNull(now, "now");
+
+		checkCorrectionFields(correction, rules);
+
+		DocumentNumber correctedNumber = correction.documentNumber().present()
+				? DocumentCorrectionValidator.validateDocumentNumber(
+				correction.documentNumber().value())
+				: this.documentNumber;
+
+		String correctedIssuingEntity = correction.issuingEntity().present()
+				? DocumentCorrectionValidator.validateIssuingEntity(
+				correction.issuingEntity().value())
+				: this.issuingEntity;
+
+		ValidityPeriod correctedValidity = DocumentCorrectionValidator.validateValidity(
+				correction.issueDate().resolve(this.validity.issueDate()),
+				correction.expirationDate().resolve(this.validity.expirationDate()),
+				today);
+
+		LicenseCategory correctedCategory = correction.licenseCategory().present()
+				? new LicenseCategory(correction.licenseCategory().value())
+				: this.licenseCategory;
+
+		checkExpirationMatchesType(rules, correctedValidity);
+		checkLicenseCategory(rules, this.owner, correctedCategory);
+
+		DocumentStatus correctedStatus = Objects.equals(
+				this.validity.expirationDate(), correctedValidity.expirationDate())
+				? this.status
+				: calculator.evaluate(correctedValidity.expirationDate(), today).status();
+
+		DocumentRegistration registration = new DocumentRegistration(
+				this.id,
+				this.owner,
+				correctedNumber,
+				correctedIssuingEntity,
+				correctedValidity,
+				correctedCategory);
+
+		Document corrected = Document.reconstitute(
+				registration,
+				this.documentType,
+				correctedStatus,
+				this.createdAt,
+				now,
+				this.previousDocumentId,
+				this.cancellationReason,
+				this.cancelledAt);
+
+		registerCorrectionEvents(corrected, now);
+
+		return corrected;
+	}
+
 	private static void checkTypeIsActive(DocumentTypeRules rules) {
 		if (!rules.active()) {
 			throw new BusinessRuleViolationException("El tipo de documento " + rules.code() + " no está habilitado");
@@ -176,6 +291,65 @@ public final class Document {
 		}
 	}
 
+	private void checkModifiableState() {
+		if (!this.status.isActive()) {
+			throw new DomainConflictException(
+					"El documento no se puede modificar en su estado actual");
+		}
+	}
+
+	private void checkCorrectionFields(DocumentCorrection correction,
+									   DocumentTypeRules rules) {
+
+		if (rules.code() != this.documentType) {
+			throw new IllegalArgumentException(
+					"Las reglas no corresponden al tipo del documento");
+		}
+
+		if (!correction.hasChanges()) {
+			throw new BusinessRuleViolationException(
+					"Debe proporcionar al menos un campo modificable");
+		}
+
+		if (!rules.hasExpiration() && correction.expirationDate().present()) {
+			throw new BusinessRuleViolationException(
+					"El tipo " + rules.code() + " no admite expiration_date");
+		}
+
+		if (this.documentType != DocumentTypeCode.DRIVER_LICENSE
+				&& correction.licenseCategory().present()) {
+			throw new BusinessRuleViolationException(
+					"license_category solo aplica a la licencia de conducción");
+		}
+	}
+
+	private void registerCorrectionEvents(Document corrected, Instant now) {
+
+		if (this.status == corrected.status) {
+			return;
+		}
+
+		if (this.status == DocumentStatus.EXPIRED) {
+			corrected.domainEvents.add(new DocumentRenewed(
+					corrected.id,
+					this.id,
+					RenewalOrigin.CORRECTION,
+					corrected.documentType,
+					corrected.owner,
+					this.validity.expirationDate(),
+					corrected.validity.expirationDate(),
+					now));
+		}
+		else if (corrected.status == DocumentStatus.EXPIRED) {
+			corrected.domainEvents.add(new DocumentExpired(
+					corrected.id,
+					corrected.documentType,
+					corrected.owner,
+					corrected.validity.expirationDate(),
+					now));
+		}
+	}
+
 	private static String requireIssuingEntity(String issuingEntity) {
 		if (issuingEntity == null || issuingEntity.isBlank()) {
 			throw new BusinessRuleViolationException("issuing_entity es obligatoria");
@@ -185,6 +359,17 @@ public final class Document {
 			throw new BusinessRuleViolationException(
 					"issuing_entity no puede tener más de " + ISSUING_ENTITY_MAX_LENGTH + " caracteres");
 		}
+		return value;
+	}
+
+	private static String requireCancellationReason(String reason) {
+		String value = (reason == null) ? "" : reason.strip();
+
+		if (value.length() < CANCELLATION_REASON_MIN_LENGTH
+				|| value.length() > CANCELLATION_REASON_MAX_LENGTH) {
+			throw new InvalidCancellationReasonException();
+		}
+
 		return value;
 	}
 

@@ -22,4 +22,14 @@ public interface IssuedAlertRepository {
 	 */
 	void record(UUID documentId, int thresholdDays, UUID outboxEventId, Instant issuedAt);
 
+	/**
+	 * Reinicia los umbrales registrados para un documento (HU-DOC-04).
+	 *
+	 * Debe ejecutarse dentro de la transacción de corrección,
+	 * cuando cambia la fecha de vencimiento.
+	 *
+	 * @param documentId identificador del documento corregido
+	 */
+	void reset(UUID documentId);
+
 }

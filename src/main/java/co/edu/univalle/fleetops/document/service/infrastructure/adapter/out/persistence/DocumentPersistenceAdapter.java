@@ -86,6 +86,49 @@ public class DocumentPersistenceAdapter implements DocumentRepository {
 	}
 
 	@Override
+	public Optional<Document> findByIdForUpdate(UUID documentId) {
+		return this.repository.findForUpdate(documentId)
+				.map(DocumentPersistenceMapper::toDomain);
+	}
+
+	@Override
+	public void updateCancellation(Document document) {
+		DocumentJpaEntity entity = this.repository.findById(document.id())
+				.orElseThrow(() -> new IllegalStateException(
+						"El documento " + document.id() + " no existe"));
+
+		entity.applyCancellation(
+				document.cancellationReason(), document.cancelledAt());
+	}
+
+	@Override
+	public void updateCorrection(Document document) {
+		DocumentJpaEntity entity = this.repository.findById(document.id())
+				.orElseThrow(() -> new IllegalStateException(
+						"El documento " + document.id() + " no existe"));
+
+		String licenseCategory = (document.licenseCategory() != null)
+				? document.licenseCategory().value()
+				: null;
+
+		entity.applyCorrection(
+				document.documentNumber().value(),
+				document.issuingEntity(),
+				document.validity().issueDate(),
+				document.validity().expirationDate(),
+				licenseCategory,
+				document.status().name(),
+				document.updatedAt());
+
+		try {
+			this.repository.flush();
+		}
+		catch (DataIntegrityViolationException ex) {
+			throw translateCorrection(ex);
+		}
+	}
+
+	@Override
 	public PageResult<Document> findDocuments(
 			ListDocumentQuery query, LocalDate today, LocalDate alertHorizon) {
 
@@ -185,6 +228,19 @@ public class DocumentPersistenceAdapter implements DocumentRepository {
 		if (UK_ONE_ACTIVE_PER_OWNER_TYPE.equals(constraint)) {
 			return Document.activeDocumentConflict(document.documentType());
 		}
+		return ex;
+	}
+
+	private static RuntimeException translateCorrection(
+			DataIntegrityViolationException ex) {
+
+		String constraint = ConstraintViolations.constraintName(ex);
+
+		if (UK_TYPE_NUMBER.equals(constraint)) {
+			return new DomainConflictException(
+					"Ya existe un documento con ese tipo y número");
+		}
+
 		return ex;
 	}
 
