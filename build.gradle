@@ -29,6 +29,8 @@ dependencies {
 	runtimeOnly 'org.postgresql:postgresql'
 	// Salud y observabilidad: GET /health (HU-DOC-11)
 	implementation 'org.springframework.boot:spring-boot-starter-actuator'
+	// Expone las métricas en formato Prometheus (GET /prometheus) para Grafana
+	runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
 	// Mensajería AWS SQS con el SDK v2 directo (HU-DOC-10, decisión D-2). Versión fijada por el BOM; solo se usa
 	// el cliente síncrono, así que se excluye el cliente HTTP asíncrono (Netty)
 	implementation platform('software.amazon.awssdk:bom:2.46.7')

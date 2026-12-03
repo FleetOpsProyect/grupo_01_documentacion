@@ -58,6 +58,8 @@ services:
         condition: service_healthy
     environment:
       SERVER_PORT: ${SERVER_PORT}
+      # Puerto de las métricas. No va en «ports» a propósito: solo Prometheus lo usa, por la red documents-net
+      MANAGEMENT_PORT: ${MANAGEMENT_PORT:-8082}
       DB_HOST: documents-db
       DB_PORT: 5432
       DB_NAME: ${DB_NAME}
