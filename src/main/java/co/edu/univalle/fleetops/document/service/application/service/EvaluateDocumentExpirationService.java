@@ -15,6 +15,7 @@ import co.edu.univalle.fleetops.document.service.application.port.out.DocumentRe
 import co.edu.univalle.fleetops.document.service.application.port.out.IdGenerator;
 import co.edu.univalle.fleetops.document.service.application.port.out.IssuedAlertRepository;
 import co.edu.univalle.fleetops.document.service.application.port.out.OutboxRepository;
+import co.edu.univalle.fleetops.document.service.domain.event.DocumentExpired;
 import co.edu.univalle.fleetops.document.service.domain.event.DocumentExpiringSoon;
 import co.edu.univalle.fleetops.document.service.domain.model.DocumentStatus;
 import co.edu.univalle.fleetops.document.service.domain.service.AlertDecision;
@@ -23,14 +24,16 @@ import co.edu.univalle.fleetops.document.service.domain.service.DocumentStatusCa
 import co.edu.univalle.fleetops.document.service.domain.service.StatusEvaluation;
 
 /**
- * Application Service: evalúa un documento en la verificación diaria de vigencia (HU-DOC-06).
+ * Application Service: evalúa un documento en la verificación diaria de vigencia (HU-DOC-06 y HU-DOC-07).
  *
  * <p>Orden: bloquear el documento y confirmar que sigue siendo candidato; calcular el estado con la regla única y
  * guardarlo si cambió, con su auditoría (criterio 6, ADR-DOC-01); decidir los umbrales con
  * {@link AlertThresholdPolicy} (ADR-DOC-03); guardar el evento en el outbox y después los umbrales en issued_alerts.
  * La transacción la aplica un decorador de infraestructura, para que esta clase no dependa de Spring.
  *
- * <p>Un documento que ya venció no se toca aquí: su paso a EXPIRED y document_expired_event son de HU-DOC-07.
+ * <p>Un documento que ya venció pasa a EXPIRED y guarda document_expired_event en la misma transacción
+ * (HU-DOC-07, criterio 1), sin alertas por umbral. Como deja de ser VALID o EXPIRING_SOON, las ejecuciones
+ * siguientes ya no lo eligen y el evento se publica una sola vez (criterio 5).
  */
 public final class EvaluateDocumentExpirationService implements EvaluateDocumentExpirationUseCase {
 
@@ -74,13 +77,21 @@ public final class EvaluateDocumentExpirationService implements EvaluateDocument
 		}
 		ExpirationCandidate candidate = locked.get();
 		StatusEvaluation evaluation = this.statusCalculator.evaluate(candidate.expirationDate(), today);
-		if (evaluation.status() == DocumentStatus.EXPIRED) {
-			return DocumentExpirationOutcome.skippedOutcome();
-		}
 		Instant now = this.clock.now();
+		if (evaluation.status() == DocumentStatus.EXPIRED) {
+			expire(candidate, runId, now);
+			return DocumentExpirationOutcome.evaluated(false, true);
+		}
 		boolean statusChanged = persistStatus(candidate, evaluation.status(), runId, now);
 		boolean alertPublished = registerAlerts(candidate, evaluation.daysRemaining(), runId, now);
 		return DocumentExpirationOutcome.evaluated(alertPublished, statusChanged);
+	}
+
+	private void expire(ExpirationCandidate candidate, UUID runId, Instant now) {
+		persistStatus(candidate, DocumentStatus.EXPIRED, runId, now);
+		// event_id no determinista, como el de los demás eventos; el estado EXPIRED impide repetirlo
+		this.outbox.append(this.idGenerator.newId(), new DocumentExpired(candidate.documentId(),
+				candidate.documentType(), candidate.owner(), candidate.expirationDate(), now), runId);
 	}
 
 	private boolean persistStatus(ExpirationCandidate candidate, DocumentStatus status, UUID runId, Instant now) {

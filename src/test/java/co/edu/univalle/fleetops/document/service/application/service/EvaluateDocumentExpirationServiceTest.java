@@ -9,6 +9,8 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
@@ -22,6 +24,7 @@ import co.edu.univalle.fleetops.document.service.application.port.out.DocumentRe
 import co.edu.univalle.fleetops.document.service.application.port.out.IdGenerator;
 import co.edu.univalle.fleetops.document.service.application.port.out.IssuedAlertRepository;
 import co.edu.univalle.fleetops.document.service.application.port.out.OutboxRepository;
+import co.edu.univalle.fleetops.document.service.domain.event.DocumentExpired;
 import co.edu.univalle.fleetops.document.service.domain.event.DocumentExpiringSoon;
 import co.edu.univalle.fleetops.document.service.domain.event.DomainEvent;
 import co.edu.univalle.fleetops.document.service.domain.model.DocumentStatus;
@@ -184,18 +187,41 @@ class EvaluateDocumentExpirationServiceTest {
 		verifyNoInteractions(this.issuedAlerts, this.auditLog, this.outbox, this.clock);
 	}
 
-	@Test
-	void should_leave_an_expired_document_to_hu_doc_07() {
+	@ParameterizedTest
+	@EnumSource(value = DocumentStatus.class, names = { "VALID", "EXPIRING_SOON" })
+	void should_mark_an_expired_document_and_store_document_expired_in_the_same_transaction(DocumentStatus status) {
 		// Arrange
-		givenCandidate(-1, DocumentStatus.EXPIRING_SOON);
+		givenCandidate(-1, status);
+		given(this.clock.now()).willReturn(NOW);
+		given(this.idGenerator.newId()).willReturn(EVENT_ID);
+
+		// Act
+		DocumentExpirationOutcome outcome = service().evaluate(DOCUMENT_ID, TODAY, RUN_ID);
+
+		// Assert (HU-DOC-07, criterios 1 y 2)
+		assertThat(outcome).isEqualTo(DocumentExpirationOutcome.evaluated(false, true));
+		InOrder order = inOrder(this.documents, this.auditLog, this.outbox);
+		order.verify(this.documents).updateStatus(DOCUMENT_ID, DocumentStatus.EXPIRED, NOW);
+		order.verify(this.auditLog).recordStatusChange(DOCUMENT_ID, status, DocumentStatus.EXPIRED, RUN_ID, NOW);
+		order.verify(this.outbox).append(EVENT_ID, new DocumentExpired(DOCUMENT_ID, DocumentTypeCode.SOAT, VEHICLE,
+				TODAY.minusDays(1), NOW), RUN_ID);
+		verifyNoInteractions(this.issuedAlerts);
+	}
+
+	@Test
+	void should_keep_a_document_that_expires_today_as_expiring_soon() {
+		// Arrange: vence hoy, days_remaining 0 (HU-DOC-07, criterio 3)
+		givenCandidate(0, DocumentStatus.EXPIRING_SOON);
+		given(this.clock.now()).willReturn(NOW);
+		given(this.issuedAlerts.issuedThresholds(DOCUMENT_ID)).willReturn(Set.of(30, 15, 7, 1));
 
 		// Act
 		DocumentExpirationOutcome outcome = service().evaluate(DOCUMENT_ID, TODAY, RUN_ID);
 
 		// Assert
-		assertThat(outcome.skipped()).isTrue();
+		assertThat(outcome).isEqualTo(DocumentExpirationOutcome.evaluated(false, false));
 		verify(this.documents, never()).updateStatus(any(), any(), any());
-		verifyNoInteractions(this.issuedAlerts, this.outbox);
+		verifyNoInteractions(this.outbox);
 	}
 
 	@Test

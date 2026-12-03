@@ -168,7 +168,6 @@ class ExpirationCheckIT {
 	void should_ignore_documents_that_are_not_candidates() {
 		// Arrange
 		UUID farAway = newSoat(newVehicle(true), "VALID", TODAY.plusDays(31));
-		UUID expired = newSoat(newVehicle(true), "VALID", TODAY.minusDays(1));
 		UUID cancelled = newSoat(newVehicle(true), "CANCELLED", TODAY.plusDays(10));
 		UUID inactiveOwner = newSoat(newVehicle(false), "VALID", TODAY.plusDays(10));
 		UUID propertyCard = newPropertyCard(newVehicle(true));
@@ -177,7 +176,7 @@ class ExpirationCheckIT {
 		this.useCase.checkExpirations();
 
 		// Assert: sin eventos, sin umbrales y sin cambio de estado
-		for (UUID document : List.of(farAway, expired, cancelled, inactiveOwner, propertyCard)) {
+		for (UUID document : List.of(farAway, cancelled, inactiveOwner, propertyCard)) {
 			assertThat(outboxCount(document)).as("eventos de %s", document).isZero();
 			assertThat(issuedAlerts(document)).as("umbrales de %s", document).isEmpty();
 			assertThat(this.jdbc.queryForObject("SELECT version FROM document.documents WHERE document_id = ?",
