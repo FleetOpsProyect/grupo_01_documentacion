@@ -54,9 +54,9 @@ class DocumentPersistenceAdapterExpirationTest {
 
 	@Test
 	void should_delegate_the_candidate_query_with_the_alert_horizon() {
-		given(this.repository.findExpirationCandidateIds(TODAY, TODAY.plusDays(30))).willReturn(List.of(DOCUMENT_ID));
+		given(this.repository.findExpirationCandidateIds(TODAY.plusDays(30))).willReturn(List.of(DOCUMENT_ID));
 
-		assertThat(this.adapter.findExpirationCandidateIds(TODAY, TODAY.plusDays(30))).containsExactly(DOCUMENT_ID);
+		assertThat(this.adapter.findExpirationCandidateIds(TODAY.plusDays(30))).containsExactly(DOCUMENT_ID);
 	}
 
 	@ParameterizedTest

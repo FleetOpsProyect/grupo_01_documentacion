@@ -99,15 +99,14 @@ public interface DocumentRepository {
 	}
 
 	/**
-	 * Documentos que el job de vigencia debe evaluar hoy (HU-DOC-06): VALID o EXPIRING_SOON, con fecha de
-	 * vencimiento (nunca PROPERTY_CARD), no vencidos y dentro del umbral mayor, o EXPIRING_SOON fuera de él (por
-	 * ejemplo, si se bajó el umbral). Excluye los documentos de propietarios dados de baja en la réplica: ya no
-	 * requieren seguimiento (HU-DOC-10). Los vencidos los atiende HU-DOC-07.
+	 * Documentos que el job de vigencia debe evaluar hoy: VALID o EXPIRING_SOON, con fecha de vencimiento (nunca
+	 * PROPERTY_CARD), que vencen hasta el umbral mayor, incluidos los ya vencidos que pasan a EXPIRED (HU-DOC-06 y
+	 * HU-DOC-07), o EXPIRING_SOON fuera de él (por ejemplo, si se bajó el umbral). Excluye los documentos de
+	 * propietarios dados de baja en la réplica: ya no requieren seguimiento (HU-DOC-10).
 	 *
-	 * @param today fecha de negocio
-	 * @param alertHorizon today + umbral mayor de ALERT_THRESHOLD_DAYS
+	 * @param alertHorizon fecha de negocio + umbral mayor de ALERT_THRESHOLD_DAYS
 	 */
-	List<UUID> findExpirationCandidateIds(LocalDate today, LocalDate alertHorizon);
+	List<UUID> findExpirationCandidateIds(LocalDate alertHorizon);
 
 	/**
 	 * Lee el documento bloqueando su fila hasta el fin de la transacción.

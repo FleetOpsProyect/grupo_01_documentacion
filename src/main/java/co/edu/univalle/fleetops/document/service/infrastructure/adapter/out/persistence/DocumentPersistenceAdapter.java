@@ -169,8 +169,8 @@ public class DocumentPersistenceAdapter implements DocumentRepository {
 	}
 
 	@Override
-	public List<UUID> findExpirationCandidateIds(LocalDate today, LocalDate alertHorizon) {
-		return this.repository.findExpirationCandidateIds(today, alertHorizon);
+	public List<UUID> findExpirationCandidateIds(LocalDate alertHorizon) {
+		return this.repository.findExpirationCandidateIds(alertHorizon);
 	}
 
 	@Override

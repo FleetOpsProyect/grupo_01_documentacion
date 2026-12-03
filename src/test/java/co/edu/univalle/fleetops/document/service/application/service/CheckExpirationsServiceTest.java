@@ -75,7 +75,7 @@ class CheckExpirationsServiceTest {
 	void should_evaluate_every_candidate_within_the_largest_threshold_and_close_the_run() {
 		// Arrange
 		givenClaimedRun();
-		given(this.documents.findExpirationCandidateIds(TODAY, TODAY.plusDays(30)))
+		given(this.documents.findExpirationCandidateIds(TODAY.plusDays(30)))
 			.willReturn(List.of(FIRST, SECOND, THIRD));
 		given(this.evaluator.evaluate(FIRST, TODAY, RUN_ID))
 			.willReturn(DocumentExpirationOutcome.evaluated(true, true));
@@ -95,7 +95,7 @@ class CheckExpirationsServiceTest {
 	void should_continue_after_a_failed_document_and_report_it() {
 		// Arrange (criterio 7)
 		givenClaimedRun();
-		given(this.documents.findExpirationCandidateIds(TODAY, TODAY.plusDays(30))).willReturn(List.of(FIRST, SECOND,
+		given(this.documents.findExpirationCandidateIds(TODAY.plusDays(30))).willReturn(List.of(FIRST, SECOND,
 				THIRD));
 		given(this.evaluator.evaluate(FIRST, TODAY, RUN_ID)).willThrow(new IllegalStateException("bloqueo"));
 		given(this.evaluator.evaluate(SECOND, TODAY, RUN_ID)).willThrow(new IllegalStateException());
@@ -136,7 +136,7 @@ class CheckExpirationsServiceTest {
 		// Arrange
 		givenClaimedRun();
 		IllegalStateException databaseDown = new IllegalStateException("base de datos caída");
-		given(this.documents.findExpirationCandidateIds(TODAY, TODAY.plusDays(30))).willThrow(databaseDown);
+		given(this.documents.findExpirationCandidateIds(TODAY.plusDays(30))).willThrow(databaseDown);
 
 		// Act + Assert
 		assertThatExceptionOfType(IllegalStateException.class).isThrownBy(() -> service().checkExpirations())
