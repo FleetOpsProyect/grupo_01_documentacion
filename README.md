@@ -410,6 +410,10 @@ docker compose exec grafana grafana cli admin reset-admin-password <nueva-contra
 
 Para detener el stack: `docker compose down` dentro de `infra/observability` (agregue `-v` para borrar también las métricas, los logs y la configuración de Grafana).
 
+**En la EC2.** El deploy (`deploy.yml`) levanta el stack solo, después de comprobar que el servicio está sano. Si falta el `.env` de la EC2 o el stack falla, el deploy solo escribe un aviso: el servicio se despliega igual.
+
+Grafana queda en `http://<IP pública de la EC2>:3000`. La IP cambia cada vez que se enciende la instancia, y con la instancia detenida no hay Grafana. Si el `.env` se creó después de un deploy, vuelva a correrlo desde GitHub: **Actions → Deploy documents-service to EC2 → Run workflow**.
+
 ## 8. Limitaciones conocidas y próximos pasos
 
 **Limitaciones de esta versión**
