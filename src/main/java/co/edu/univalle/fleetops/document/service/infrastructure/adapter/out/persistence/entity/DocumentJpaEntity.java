@@ -77,6 +77,16 @@ public class DocumentJpaEntity {
 	public DocumentJpaEntity(UUID documentId, String documentType, String ownerType, UUID ownerId,
 			String documentNumber, String issuingEntity, LocalDate issueDate, LocalDate expirationDate, String status,
 			String licenseCategory, Instant createdAt, Instant updatedAt) {
+		this(documentId, documentType, ownerType, ownerId, documentNumber, issuingEntity, issueDate, expirationDate,
+				status, licenseCategory, null, createdAt, updatedAt);
+	}
+
+	/**
+	 * Documento nuevo que renueva a otro (HU-DOC-05): previous_document_id enlaza con el documento reemplazado.
+	 */
+	public DocumentJpaEntity(UUID documentId, String documentType, String ownerType, UUID ownerId,
+			String documentNumber, String issuingEntity, LocalDate issueDate, LocalDate expirationDate, String status,
+			String licenseCategory, UUID previousDocumentId, Instant createdAt, Instant updatedAt) {
 		this.documentId = documentId;
 		this.documentType = documentType;
 		this.ownerType = ownerType;
@@ -87,6 +97,7 @@ public class DocumentJpaEntity {
 		this.expirationDate = expirationDate;
 		this.status = status;
 		this.licenseCategory = licenseCategory;
+		this.previousDocumentId = previousDocumentId;
 		this.createdAt = createdAt;
 		this.updatedAt = updatedAt;
 	}
@@ -161,6 +172,42 @@ public class DocumentJpaEntity {
 	public void changeStatus(String newStatus, Instant changedAt) {
 		this.status = newStatus;
 		this.updatedAt = changedAt;
+	}
+
+	/**
+	 * Persiste los datos de anulación del documento (HU-DOC-04).
+	 *
+	 * @param reason motivo de anulación validado por el dominio
+	 * @param cancelledAt instante de anulación
+	 */
+	public void applyCancellation(String reason, Instant cancelledAt) {
+		changeStatus("CANCELLED", cancelledAt);
+		this.cancellationReason = reason;
+		this.cancelledAt = cancelledAt;
+	}
+
+	/**
+	 * Aplica los datos de corrección validados por el dominio (HU-DOC-04).
+	 *
+	 * @param documentNumber número corregido
+	 * @param issuingEntity entidad emisora corregida
+	 * @param issueDate fecha de emisión resultante
+	 * @param expirationDate fecha de vencimiento resultante
+	 * @param licenseCategory categoría de licencia resultante
+	 * @param status estado resultante
+	 * @param updatedAt instante de corrección
+	 */
+	public void applyCorrection(String documentNumber, String issuingEntity, LocalDate issueDate,
+								LocalDate expirationDate, String licenseCategory,
+								String status, Instant updatedAt) {
+
+		this.documentNumber = documentNumber;
+		this.issuingEntity = issuingEntity;
+		this.issueDate = issueDate;
+		this.expirationDate = expirationDate;
+		this.licenseCategory = licenseCategory;
+
+		changeStatus(status, updatedAt);
 	}
 
 }

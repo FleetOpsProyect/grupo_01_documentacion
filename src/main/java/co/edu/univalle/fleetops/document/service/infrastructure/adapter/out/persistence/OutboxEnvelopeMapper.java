@@ -11,6 +11,7 @@ import co.edu.univalle.fleetops.document.service.domain.event.DocumentExpiringSo
 import co.edu.univalle.fleetops.document.service.domain.event.DocumentRegistered;
 import co.edu.univalle.fleetops.document.service.domain.event.DomainEvent;
 import co.edu.univalle.fleetops.document.service.infrastructure.config.TimestampFormat;
+import co.edu.univalle.fleetops.document.service.domain.event.DocumentRenewed;
 
 /**
  * Arma el sobre estándar de los eventos (DAS sec. 8, confirmado el 26-10-2026): {@code event_id},
@@ -46,6 +47,7 @@ final class OutboxEnvelopeMapper {
 			case DocumentRegistered registered -> "document_registered_event";
 			case DocumentExpired expired -> "document_expired_event";
 			case DocumentExpiringSoon expiringSoon -> "document_expiring_soon_event";
+			case DocumentRenewed renewed -> "document_renewed_event";
 		};
 	}
 
@@ -92,6 +94,17 @@ final class OutboxEnvelopeMapper {
 				data.put("expiration_date", expiringSoon.expirationDate().toString());
 				data.put("threshold_days", expiringSoon.thresholdDays());
 				data.put("days_remaining", expiringSoon.daysRemaining());
+			}
+			case DocumentRenewed renewed -> {
+				data.put("previous_document_id", renewed.previousDocumentId().toString());
+				data.put("origin", renewed.origin().name());
+				data.put("document_type", renewed.documentType().name());
+				data.put("owner_type", renewed.owner().ownerType().name());
+				data.put("owner_id", renewed.owner().ownerId().toString());
+				data.put("previous_expiration_date",
+						renewed.previousExpirationDate().toString());
+				data.put("new_expiration_date",
+						renewed.newExpirationDate().toString());
 			}
 		}
 		return data;

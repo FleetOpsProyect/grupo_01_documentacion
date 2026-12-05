@@ -69,7 +69,7 @@ public final class CheckExpirationsService implements CheckExpirationsUseCase {
 		Tally tally = new Tally();
 		try {
 			LocalDate alertHorizon = today.plusDays(this.alertPolicy.maxThresholdDays());
-			for (UUID documentId : this.documents.findExpirationCandidateIds(today, alertHorizon)) {
+			for (UUID documentId : this.documents.findExpirationCandidateIds(alertHorizon)) {
 				evaluate(documentId, today, runId, tally);
 			}
 		}

@@ -163,6 +163,7 @@ Para ejecutar todas las pruebas:
 | Integración (`ValidityCheckIT`) | HU-DOC-12 contra PostgreSQL real: regla de aptitud con el catálogo (vencimiento antes de la fecha, documento faltante, propietario inactivo, documento anulado), paginación, conductores, 400, 422 y solo lectura | Docker |
 | Integración (`OutboxPublicationIT`) | Registro → outbox → SNS → cola suscrita con raw delivery y `event_type`; acumulados en orden ascendente; `FOR UPDATE SKIP LOCKED` con dos publicadores; tópico inexistente (PENDING) y publicación al corregirlo, con Moto | Docker |
 | Integración (`OwnerReplicaSyncIT`) | HU-DOC-10: SNS → SQS (raw delivery y FilterPolicy) → réplica en PostgreSQL → `POST /documents`; repetidos, antiguos, bajas (422) y mensaje inválido a la DLQ tras 3 recepciones, con Moto | Docker |
+| Integración (`ObservabilityIT`) | Las métricas para Prometheus salen solo por el puerto de gestión (`MANAGEMENT_PORT`) y no por el de la API; `GET /health` sigue en el puerto de la API | Docker |
 
 Todas siguen el patrón AAA (Arrange → Act → Assert).
 
@@ -201,6 +202,7 @@ El workflow [`.github/workflows/ci-sonar.yml`](.github/workflows/ci-sonar.yml) e
 ├── .env.example                 Todas las variables documentadas
 ├── database/                    DDL, semilla de desarrollo y pruebas del esquema
 ├── infra/local-aws/             Emulador de AWS SNS + SQS (Moto) y script de provisión; compose independiente
+├── infra/observability/         Prometheus, Loki, Alloy y Grafana con el dashboard de salud; compose independiente
 ├── docs/                        Contrato de endpoints y eventos (Excel)
 └── src/main/java/co/edu/univalle/fleetops/document/service/
     ├── domain/                              NÚCLEO · Dominio (Java puro)
@@ -367,6 +369,50 @@ Moto guarda todo en memoria: si lo detiene, el siguiente `docker compose up -d` 
 4. **Variables del servidor.** En `/opt/fleetops/documents/.env` agregue `SPRING_PROFILES_ACTIVE=aws`, `AWS_REGION`, `MESSAGING_WAIT_TIME_SECONDS=20`, `MESSAGING_MAX_MESSAGES=10`, `MESSAGING_RETRY_DELAY=5s` y `MESSAGING_DOCUMENT_TOPIC_ARN` (el ARN que imprime `provision.sh`). Al activarlo, el relevo publica en orden ascendente los eventos acumulados mientras el servicio corrió sin mensajería (decisión D-4); revise antes cuántos hay con `SELECT count(*) FROM document.outbox_events WHERE status = 'PENDING'`. No defina `MESSAGING_ENDPOINT` ni claves. Mientras no las agregue, el despliegue sigue sin mensajería.
 5. **Metadatos de la instancia.** El servicio corre en un contenedor con red bridge: para que el SDK obtenga las credenciales del rol por IMDSv2, el límite de saltos de la instancia debe ser 2 (`aws ec2 modify-instance-metadata-options --instance-id <id> --http-put-response-hop-limit 2 --http-tokens required`).
 6. **Recomendado.** Una alarma de CloudWatch cuando `ApproximateNumberOfMessagesVisible` de cada DLQ sea mayor que 0, para enterarse de los mensajes que fallan. Si la política del equipo lo pide, cambie SSE-SQS por una llave KMS administrada por el cliente (y permita a SNS usarla). Para el outbox: una alarma sobre la métrica `fleetops.outbox.oldest.pending.age` cuando se exporten las métricas, y revisar los eventos en FAILED (`SELECT event_id, last_error FROM document.outbox_events WHERE status = 'FAILED'`); para reintentarlos, volver a `PENDING`.
+
+### Observabilidad (Prometheus, Loki y Grafana)
+
+El stack de [`infra/observability`](infra/observability) muestra la salud del servicio en un dashboard de Grafana. Tiene su propio docker compose, igual que el emulador de AWS: el servicio funciona igual con o sin él.
+
+| Herramienta | Para qué sirve |
+| :-- | :-- |
+| Prometheus | Lee cada 15 s las métricas del servicio (peticiones, errores, tiempos, memoria, outbox) y las guarda |
+| Loki | Guarda los logs del servicio y de PostgreSQL para buscarlos desde Grafana |
+| Alloy | Lee los logs de los contenedores en Docker y se los envía a Loki |
+| Grafana | Muestra todo en el dashboard y permite buscar métricas y logs en **Explore** |
+
+**Levantarlo en local.** Primero el servicio, porque el stack se une a su red `documents-net`:
+
+```bash
+docker compose up -d
+cd infra/observability
+cp .env.example .env        # cambie GRAFANA_ADMIN_PASSWORD
+docker compose up -d
+```
+
+Abra http://localhost:3000 con el usuario `admin` y la contraseña del `.env`. El dashboard está en **Dashboards → FleetOps → FleetOps · Documentos · Salud del servicio**. Si el compose dice que falta `GRAFANA_ADMIN_PASSWORD`, defínala en el `.env`: sin ella Grafana no arranca, para no quedar con `admin`/`admin`.
+
+**Puertos.**
+
+| Puerto | Qué es | Dónde se publica |
+| :-- | :-- | :-- |
+| 8082 (`MANAGEMENT_PORT`) | Métricas del servicio en `/prometheus` | En ningún lado: solo dentro de Docker |
+| 9090, 3100, 12345 | Prometheus, Loki y Alloy | Solo en `127.0.0.1` (no tienen contraseña) |
+| 3000 | Grafana | `127.0.0.1` en local; en la EC2, según `GRAFANA_BIND_ADDRESS` |
+
+**Cambiar la contraseña de Grafana.** `GRAFANA_ADMIN_PASSWORD` solo se aplica la primera vez que arranca Grafana; cambiarla después en el `.env` no tiene efecto. Use la interfaz (perfil del usuario) o:
+
+```bash
+docker compose exec grafana grafana cli admin reset-admin-password <nueva-contraseña>
+```
+
+**Cambiar el dashboard.** El JSON de [`grafana/dashboards`](infra/observability/grafana/dashboards) es el que manda: lo que se edite en Grafana no se guarda. Para cambiarlo: hágalo editable en la configuración del dashboard, haga los cambios, expórtelo (Share → Export → Save to file) y reemplace el JSON. Grafana lo recarga en unos 30 s.
+
+Para detener el stack: `docker compose down` dentro de `infra/observability` (agregue `-v` para borrar también las métricas, los logs y la configuración de Grafana).
+
+**En la EC2.** El deploy (`deploy.yml`) levanta el stack solo, después de comprobar que el servicio está sano. Si falta el `.env` de la EC2 o el stack falla, el deploy solo escribe un aviso: el servicio se despliega igual.
+
+Grafana queda en `http://<IP pública de la EC2>:3000`. La IP cambia cada vez que se enciende la instancia, y con la instancia detenida no hay Grafana. Si el `.env` se creó después de un deploy, vuelva a correrlo desde GitHub: **Actions → Deploy documents-service to EC2 → Run workflow**.
 
 ## 8. Limitaciones conocidas y próximos pasos
 

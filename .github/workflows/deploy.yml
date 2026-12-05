@@ -83,6 +83,15 @@ jobs:
           for i in $(seq 1 30); do
             if curl -fs -o /dev/null http://localhost:8081/health; then
               echo "Servicio saludable"
+              # Observabilidad (infra/observability). Si falla, el deploy del servicio no falla
+              OBS_ENV=/opt/fleetops/documents/observability.env
+              if [ -f "$OBS_ENV" ]; then
+                ln -sf "$OBS_ENV" "$APP_DIR/infra/observability/.env"
+                docker compose -f infra/observability/docker-compose.yml up -d \
+                  || echo "Aviso: no se pudo levantar la observabilidad"
+              else
+                echo "Aviso: falta $OBS_ENV; no se levanta la observabilidad"
+              fi
               docker image prune -f
               exit 0
             fi

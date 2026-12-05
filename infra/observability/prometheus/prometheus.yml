@@ -1,0 +1,19 @@
+# Prometheus: qué métricas leer y cada cuánto.
+# Prometheus pide las métricas a cada destino cada scrape_interval y guarda los valores con su hora.
+
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # Servicio de documentos, por la red documents-net. El puerto 8082 (MANAGEMENT_PORT) no se publica fuera de Docker
+  - job_name: documents-service
+    metrics_path: /prometheus
+    static_configs:
+      - targets: ["documents-service:8082"]
+
+  # El propio Prometheus, para saber si está sano
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

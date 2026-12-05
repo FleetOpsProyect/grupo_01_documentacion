@@ -1,0 +1,17 @@
+# Le dice a Grafana dónde están los dashboards. Se cargan al arrancar desde grafana/dashboards.
+# El JSON del repositorio manda: los cambios hechos en la interfaz no se guardan. Para cambiar un dashboard,
+# edítelo en Grafana, expórtelo (Share > Export > Save to file) y reemplace el JSON.
+
+apiVersion: 1
+
+providers:
+  - name: fleetops
+    folder: FleetOps
+    type: file
+    # No se puede borrar ni guardar desde la interfaz
+    disableDeletion: true
+    allowUiUpdates: false
+    # Cada 30 s revisa si el JSON cambió
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/dashboards

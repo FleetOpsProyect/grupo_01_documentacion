@@ -13,6 +13,7 @@ import tools.jackson.databind.json.JsonMapper;
 import co.edu.univalle.fleetops.document.service.application.port.out.AuditLogRepository;
 import co.edu.univalle.fleetops.document.service.application.port.out.IdGenerator;
 import co.edu.univalle.fleetops.document.service.domain.model.Document;
+import co.edu.univalle.fleetops.document.service.domain.model.DocumentRenewal;
 import co.edu.univalle.fleetops.document.service.domain.model.DocumentStatus;
 import co.edu.univalle.fleetops.document.service.infrastructure.adapter.out.persistence.entity.DocumentAuditLogJpaEntity;
 
@@ -27,6 +28,14 @@ public class AuditLogPersistenceAdapter implements AuditLogRepository {
 	static final String ACTION_REGISTERED = "REGISTERED";
 
 	static final String ACTION_STATUS_CHANGED = "STATUS_CHANGED";
+
+	static final String ACTION_REPLACED = "REPLACED";
+
+	static final String ACTION_RENEWED = "RENEWED";
+
+	static final String ACTION_CANCELLED = "CANCELLED";
+
+	static final String ACTION_CORRECTED = "CORRECTED";
 
 	private static final String STATUS = "status";
 
@@ -53,6 +62,29 @@ public class AuditLogPersistenceAdapter implements AuditLogRepository {
 	}
 
 	@Override
+	public void recordRenewal(DocumentRenewal renewal, UUID correlationId) {
+		Document replaced = renewal.replaced();
+		Document renewed = renewal.renewed();
+		Map<String, Object> replacedChanges = new LinkedHashMap<>();
+		replacedChanges.put("before", Map.of(STATUS, renewal.previousStatus().name()));
+		Map<String, Object> replacedAfter = new LinkedHashMap<>();
+		replacedAfter.put(STATUS, replaced.status().name());
+		replacedAfter.put("replaced_by", renewed.id().toString());
+		replacedChanges.put("after", replacedAfter);
+		this.entityManager.persist(new DocumentAuditLogJpaEntity(this.idGenerator.newId(), replaced.id(),
+				ACTION_REPLACED, this.jsonMapper.writeValueAsString(replacedChanges), null, correlationId,
+				replaced.updatedAt()));
+		Map<String, Object> after = snapshot(renewed);
+		after.put("previous_document_id", replaced.id().toString());
+		Map<String, Object> renewedChanges = new LinkedHashMap<>();
+		renewedChanges.put("before", null);
+		renewedChanges.put("after", after);
+		this.entityManager.persist(new DocumentAuditLogJpaEntity(this.idGenerator.newId(), renewed.id(),
+				ACTION_RENEWED, this.jsonMapper.writeValueAsString(renewedChanges), null, correlationId,
+				renewed.createdAt()));
+	}
+
+	@Override
 	public void recordStatusChange(UUID documentId, DocumentStatus previous, DocumentStatus current,
 			UUID correlationId, Instant changedAt) {
 		Map<String, Object> changes = new LinkedHashMap<>();
@@ -60,6 +92,42 @@ public class AuditLogPersistenceAdapter implements AuditLogRepository {
 		changes.put("after", Map.of(STATUS, current.name()));
 		this.entityManager.persist(new DocumentAuditLogJpaEntity(this.idGenerator.newId(), documentId,
 				ACTION_STATUS_CHANGED, this.jsonMapper.writeValueAsString(changes), null, correlationId, changedAt));
+	}
+
+	@Override
+	public void recordCancellation(Document previous, Document cancelled,
+								   UUID correlationId) {
+
+		Map<String, Object> changes = new LinkedHashMap<>();
+		changes.put("before", cancellationSnapshot(previous));
+		changes.put("after", cancellationSnapshot(cancelled));
+
+		this.entityManager.persist(new DocumentAuditLogJpaEntity(
+				this.idGenerator.newId(),
+				cancelled.id(),
+				ACTION_CANCELLED,
+				this.jsonMapper.writeValueAsString(changes),
+				cancelled.cancellationReason(),
+				correlationId,
+				cancelled.cancelledAt()));
+	}
+
+	@Override
+	public void recordCorrection(Document previous, Document corrected,
+								 UUID correlationId) {
+
+		Map<String, Object> changes = new LinkedHashMap<>();
+		changes.put("before", correctionSnapshot(previous));
+		changes.put("after", correctionSnapshot(corrected));
+
+		this.entityManager.persist(new DocumentAuditLogJpaEntity(
+				this.idGenerator.newId(),
+				corrected.id(),
+				ACTION_CORRECTED,
+				this.jsonMapper.writeValueAsString(changes),
+				null,
+				correlationId,
+				corrected.updatedAt()));
 	}
 
 	private static Map<String, Object> snapshot(Document document) {
@@ -77,6 +145,36 @@ public class AuditLogPersistenceAdapter implements AuditLogRepository {
 				(document.licenseCategory() != null) ? document.licenseCategory().value() : null);
 		after.put("status", document.status().name());
 		return after;
+	}
+
+	/**
+	 * Construye una representación del documento para la auditoría de anulación.
+	 * @param document documento que se desea representar
+	 * @return datos del documento y de su anulación
+	 */
+	private static Map<String, Object> cancellationSnapshot(Document document) {
+		Map<String, Object> data = snapshot(document);
+
+		data.put("cancellation_reason", document.cancellationReason());
+		data.put("cancelled_at",
+				(document.cancelledAt() != null) ? document.cancelledAt().toString() : null);
+		data.put("updated_at", document.updatedAt().toString());
+
+		return data;
+	}
+
+	/**
+	 * Construye una representación del documento para la auditoría
+	 * de corrección.
+	 * @param document documento que se desea representar
+	 * @return datos del documento y su instante de actualización
+	 */
+	private static Map<String, Object> correctionSnapshot(Document document) {
+		Map<String, Object> data = snapshot(document);
+
+		data.put("updated_at", document.updatedAt().toString());
+
+		return data;
 	}
 
 }

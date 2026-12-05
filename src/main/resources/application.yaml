@@ -44,15 +44,31 @@ server:
   shutdown: graceful
 
 management:
+  server:
+    # Puerto aparte para las métricas (/prometheus); no se publica fuera de Docker. Si no se define, usa 8082
+    port: ${MANAGEMENT_PORT:8082}
   endpoints:
     web:
       # Expone el health en GET /health (DAS sec. 7, HU-DOC-11)
       base-path: /
       exposure:
-        include: health
+        include: health,prometheus
   endpoint:
     health:
       show-details: never
+      group:
+        public:
+          # Mantiene GET /health en el puerto de la API, donde lo usan docker compose y deploy.yml
+          include: "*"
+          additional-path: "server:/health"
+  metrics:
+    tags:
+      # Agrega el nombre del servicio a todas las métricas
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        # Permite calcular el p95 y el p99 del tiempo de respuesta en Grafana
+        http.server.requests: true
 
 logging:
   structured:

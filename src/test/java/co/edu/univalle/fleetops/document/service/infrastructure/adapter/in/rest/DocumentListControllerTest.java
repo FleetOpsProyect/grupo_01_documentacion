@@ -19,12 +19,15 @@ import co.edu.univalle.fleetops.document.service.application.port.in.DocumentVie
 import co.edu.univalle.fleetops.document.service.application.port.in.GetDocumentUseCase;
 import co.edu.univalle.fleetops.document.service.application.port.in.ListDocumentQuery;
 import co.edu.univalle.fleetops.document.service.application.port.in.ListDocumentsUseCase;
+import co.edu.univalle.fleetops.document.service.application.port.in.RenewDocumentUseCase;
 import co.edu.univalle.fleetops.document.service.application.port.in.PageQuery;
 import co.edu.univalle.fleetops.document.service.application.port.in.PageResult;
 import co.edu.univalle.fleetops.document.service.application.port.in.RegisterDocumentUseCase;
 import co.edu.univalle.fleetops.document.service.domain.model.DocumentStatus;
 import co.edu.univalle.fleetops.document.service.domain.model.DocumentTypeCode;
 import co.edu.univalle.fleetops.document.service.domain.model.OwnerType;
+import co.edu.univalle.fleetops.document.service.application.port.in.CancelDocumentUseCase;
+import co.edu.univalle.fleetops.document.service.application.port.in.CorrectDocumentUseCase;
 
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
@@ -64,6 +67,15 @@ class DocumentListControllerTest {
 
 	@MockitoBean
 	private ListDocumentsUseCase listDocuments;
+
+	@MockitoBean
+	private CancelDocumentUseCase cancelDocument;
+
+	@MockitoBean
+	private CorrectDocumentUseCase correctDocument;
+
+	@MockitoBean
+	private RenewDocumentUseCase renewDocument;
 
 	@Test
 	void should_return_documents_with_default_pagination() throws Exception {

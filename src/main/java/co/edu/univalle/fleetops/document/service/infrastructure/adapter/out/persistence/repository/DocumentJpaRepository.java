@@ -29,23 +29,21 @@ public interface DocumentJpaRepository extends JpaRepository<DocumentJpaEntity, 
 			Collection<String> statuses);
 
 	/**
-	 * Candidatos del job de vigencia (HU-DOC-06). Usa el índice parcial ix_documents_active_expiration. Excluye los
-	 * documentos cuyo propietario está dado de baja en la réplica (HU-DOC-10); un propietario que no está en la
-	 * réplica no se excluye.
+	 * Candidatos del job de vigencia (HU-DOC-06 y HU-DOC-07), incluidos los ya vencidos. Usa el índice parcial
+	 * ix_documents_active_expiration. Excluye los documentos cuyo propietario está dado de baja en la réplica
+	 * (HU-DOC-10); un propietario que no está en la réplica no se excluye.
 	 */
 	@Query("""
 			SELECT d.documentId FROM DocumentJpaEntity d
 			WHERE d.status IN ('VALID', 'EXPIRING_SOON')
 			  AND d.expirationDate IS NOT NULL
-			  AND d.expirationDate >= :today
 			  AND (d.expirationDate <= :alertHorizon OR d.status = 'EXPIRING_SOON')
 			  AND NOT EXISTS (SELECT 1 FROM VehicleReplicaJpaEntity v
 			                  WHERE d.ownerType = 'VEHICLE' AND v.vehicleId = d.ownerId AND v.active = false)
 			  AND NOT EXISTS (SELECT 1 FROM DriverReplicaJpaEntity r
 			                  WHERE d.ownerType = 'DRIVER' AND r.driverId = d.ownerId AND r.active = false)
 			ORDER BY d.expirationDate, d.documentId""")
-	List<UUID> findExpirationCandidateIds(@Param("today") LocalDate today,
-			@Param("alertHorizon") LocalDate alertHorizon);
+	List<UUID> findExpirationCandidateIds(@Param("alertHorizon") LocalDate alertHorizon);
 
 	/**
 	 * SELECT ... FOR UPDATE: el documento no cambia mientras el job lo evalúa.
