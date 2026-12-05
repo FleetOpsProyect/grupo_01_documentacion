@@ -1,0 +1,117 @@
+# Observabilidad del servicio de documentos:
+#   - Prometheus: métricas
+#   - Loki: logs
+#   - Alloy: lleva los logs de Docker a Loki
+#   - Grafana: dashboards (lo único pensado para abrirse desde afuera)
+# Es independiente del compose del servicio, igual que infra/local-aws. Sirve igual en local y en la EC2.
+#
+# Antes, levante el compose principal: crea la red documents-net que este stack usa para leer las métricas.
+#
+#   cd infra/observability
+#   cp .env.example .env
+#   docker compose up -d
+
+name: fleetops-observability
+
+services:
+  prometheus:
+    # Versiones fijas (no latest) en todas las imágenes, con soporte para arm64 (EC2) y amd64
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # Borra lo más antiguo al pasar cualquiera de los dos límites, para no llenar el disco
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION_TIME:-7d}
+      - --storage.tsdb.retention.size=${PROMETHEUS_RETENTION_SIZE:-1GB}
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    # Prometheus, Loki y Alloy no tienen contraseña: solo se publican en 127.0.0.1, también en la EC2
+    ports:
+      - "127.0.0.1:${PROMETHEUS_HOST_PORT:-9090}:9090"
+    networks:
+      # documents-net para leer las métricas del servicio; observability para que Grafana lo consulte
+      - documents-net
+      - observability
+    restart: unless-stopped
+
+  loki:
+    image: grafana/loki:3.5.3
+    command:
+      - -config.file=/etc/loki/loki.yml
+      # Permite usar variables de entorno dentro de loki.yml
+      - -config.expand-env=true
+    environment:
+      LOKI_RETENTION_PERIOD: ${LOKI_RETENTION_PERIOD:-168h}
+    volumes:
+      - ./loki/loki.yml:/etc/loki/loki.yml:ro
+      - loki-data:/loki
+    ports:
+      - "127.0.0.1:${LOKI_HOST_PORT:-3100}:3100"
+    networks:
+      - observability
+    restart: unless-stopped
+
+  alloy:
+    image: grafana/alloy:v1.10.1
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      # Socket de Docker, en solo lectura, para leer los logs de los contenedores. Da mucho acceso a Docker:
+      # por eso Alloy no se publica fuera de 127.0.0.1 y solo lee los contenedores del proyecto
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Recuerda hasta dónde leyó, para no reenviar logs al reiniciar
+      - alloy-data:/var/lib/alloy/data
+    # Interfaz web de Alloy
+    ports:
+      - "127.0.0.1:${ALLOY_HOST_PORT:-12345}:12345"
+    depends_on:
+      - loki
+    networks:
+      - observability
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:12.1.1
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      # Obligatoria: sin ella no arranca, en vez de usar admin/admin. Solo se aplica en el primer arranque;
+      # después se cambia desde Grafana (ver README)
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Defina GRAFANA_ADMIN_PASSWORD en infra/observability/.env}
+      # Solo entra quien tenga la contraseña
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      # Hora de Bogotá, igual que la API (DAS sec. 7)
+      GF_DATE_FORMATS_DEFAULT_TIMEZONE: America/Bogota
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    # Local: 127.0.0.1. EC2: GRAFANA_BIND_ADDRESS=0.0.0.0 y el security group abierto solo al equipo
+    ports:
+      - "${GRAFANA_BIND_ADDRESS:-127.0.0.1}:${GRAFANA_HOST_PORT:-3000}:3000"
+    depends_on:
+      - prometheus
+      - loki
+    networks:
+      - observability
+    restart: unless-stopped
+
+volumes:
+  prometheus-data:
+  loki-data:
+  alloy-data:
+  grafana-data:
+
+networks:
+  observability:
+  # Red del compose principal. «external»: este stack solo se une a ella, no la crea ni la borra
+  documents-net:
+    external: true
+    name: fleetops-documents_documents-net

@@ -1,0 +1,35 @@
+# Fuentes de datos de Grafana. Se crean solas al arrancar, sin configurarlas a mano.
+# Los uid son fijos porque el dashboard los usa.
+# Ojo: Grafana reemplaza las variables de entorno en este archivo. Por eso __value.raw se escribe con $$.
+
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      # Igual al scrape_interval de prometheus.yml
+      timeInterval: 15s
+
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    editable: false
+    jsonData:
+      maxLines: 1000
+      # Enlace en cada log para ver todos los logs con el mismo correlation_id. La expresión toma el valor del
+      # texto del log, tanto en JSON ("correlation_id":"…") como en el formato del dashboard (correlation_id=…)
+      derivedFields:
+        - name: correlation_id
+          matcherType: regex
+          matcherRegex: 'correlation_id\W+([\w-]+)'
+          datasourceUid: loki
+          url: '{service="documents-service"} | correlation_id="$${__value.raw}"'
+          urlDisplayLabel: Ver todos los logs de esta petición

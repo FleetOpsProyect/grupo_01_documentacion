@@ -22,6 +22,11 @@ spring:
 server:
   port: 0
 
+management:
+  server:
+    # Puerto aleatorio, igual que el de la API, para no chocar con otro proceso
+    port: 0
+
 logging:
   level:
     root: INFO
