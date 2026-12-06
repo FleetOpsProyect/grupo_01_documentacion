@@ -437,6 +437,21 @@ Para detener el stack: `docker compose down` dentro de `infra/observability` (ag
 
 Grafana queda en `http://<IP pública de la EC2>:3000`. La IP cambia cada vez que se enciende la instancia, y con la instancia detenida no hay Grafana. Si el `.env` se creó después de un deploy, vuelva a correrlo desde GitHub: **Actions → Deploy documents-service to EC2 → Run workflow**.
 
+### Exposición a internet con HTTPS (Caddy)
+
+En la EC2 el servicio no se publica directamente: el API Gateway (otra cuenta) llama a `https://<DOMAIN>` y **Caddy** (servicio `caddy`, perfil `edge` de `docker-compose.yml`) termina el HTTPS y reenvía a `documents-service` por la red interna de Docker. El puerto de la API (`SERVICE_HOST_PORT`) queda solo en `127.0.0.1`, que es lo que usan el healthcheck y el deploy.
+
+```
+Cliente → API Gateway (valida el JWT de Cognito, inyecta x-origin-secret) → https://DOMAIN:443 → Caddy → documents-service
+```
+
+- **HTTPS:** Caddy pide y renueva solo el certificado de Let's Encrypt de `DOMAIN` (un subdominio de DuckDNS apuntando a la Elastic IP). Necesita los puertos 80 y 443 abiertos en el security group. Los certificados viven en el volumen `caddy-data`.
+- **Origen:** el [`Caddyfile`](Caddyfile) responde 403 a toda petición sin la cabecera `x-origin-secret` con el valor de `ORIGIN_SECRET`. Es la misma cabecera que el API Gateway sobrescribe en la integración (`overwrite:header.x-origin-secret`).
+- **Swagger:** `/swagger-ui*` y `/v3/api-docs*` responden 404 desde internet aunque `OPENAPI_ENABLED=true`.
+- **Activación:** en el `.env` de la EC2 (`/opt/fleetops/documents/.env`) defina `COMPOSE_PROFILES=edge`, `DOMAIN` y `ORIGIN_SECRET` (`openssl rand -hex 32`), y corra el deploy. Sin `COMPOSE_PROFILES=edge`, Caddy no arranca (es lo normal en local). Si falta `DOMAIN` o `ORIGIN_SECRET`, el contenedor se detiene con un mensaje en vez de arrancar sin protección.
+- **Rotar el secreto:** cambie `ORIGIN_SECRET` en el `.env` y en la integración del API Gateway, y vuelva a desplegar. Entre un cambio y otro las peticiones darán 403.
+- **Probar:** `curl -i https://<DOMAIN>/health` → 403; con `-H "x-origin-secret: <secreto>"` → 200.
+
 ## 8. Limitaciones conocidas y próximos pasos
 
 **Limitaciones de esta versión**
@@ -448,7 +463,7 @@ Grafana queda en `http://<IP pública de la EC2>:3000`. La IP cambia cada vez qu
 - `docker-compose.yml` monta `database/document_seed_dev.sql` también en el servidor (`deploy.yml` usa el mismo compose). Con las réplicas ya alimentadas por eventos, conviene sacar la semilla del compose de producción.
 - Sin migraciones: los scripts de `database/` solo corren cuando el volumen de PostgreSQL está vacío. Un cambio de esquema exige recrear la base.
 - La regla «la nueva fecha de renovación debe ser futura» y las demás de HU-DOC-04/05 no aplican todavía.
-- La autenticación y los roles no están definidos (DAS sec. 12, punto 15).
+- La autenticación y los roles no están definidos (DAS sec. 12, punto 15). Hoy el servicio solo comprueba el secreto `x-origin-secret` (Caddy); falta validar el JWT de Cognito y los grupos en el servicio.
 
 **Puntos abiertos del DAS (sección 12)**
 - #1: `previous_document_id` en `document_renewed_event`; el equipo lo lleva al catálogo `fleetops-contracts`.
