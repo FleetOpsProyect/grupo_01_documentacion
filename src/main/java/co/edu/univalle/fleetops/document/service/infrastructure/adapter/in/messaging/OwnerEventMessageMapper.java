@@ -21,20 +21,18 @@ import co.edu.univalle.fleetops.document.service.domain.model.OwnerType;
  * DAS sec. 8.2).
  *
  * <p>El tipo de evento lo decide el Message Attribute {@code event_type}, el mismo por el que filtran las
- * suscripciones (ADR-DOC-14). El {@code event_type} del cuerpo no se usa: en el alta de vehículos vale
- * {@code VEHICLE_CREATED} y el atributo, {@code vehicle_created_event}. Los cuerpos de Vehículos y Conductores son el
- * contrato definitivo de esos equipos (decisión del 15-11-2026):
+ * suscripciones (ADR-DOC-14); el {@code event_type} del cuerpo no se usa. Todos los eventos llegan con el sobre
+ * estándar de FleetOps: {@code event_id}, {@code event_type}, {@code occurred_at}, {@code source},
+ * {@code correlation_id} y {@code data} (06-12-2026):
  * <ul>
- * <li>{@code driver_activated_event} (confirmado) y {@code driver_deactivated_event} (SUPUESTO): {@code occurred_at},
- * {@code source}, {@code correlation_id} y {@code data.driver_id} / {@code data.full_name}.</li>
- * <li>{@code vehicle_created_event}: el instante llega en {@code timestamp} (UTC) y no trae {@code source} ni
- * {@code correlation_id}; la placa llega en {@code data.plate}.</li>
- * <li>{@code vehicle_deleted_event}: {@code occurred_at}, {@code source}, {@code correlation_id} y
- * {@code data.vehicle_id}.</li>
+ * <li>{@code driver_activated_event} (confirmado) y {@code driver_deactivated_event} (SUPUESTO):
+ * {@code data.driver_id} / {@code data.full_name}.</li>
+ * <li>{@code vehicle_created_event} y {@code vehicle_deleted_event}: {@code data.vehicle_id}; en el alta, la placa
+ * llega en {@code data.plate}.</li>
  * </ul>
  * Si falta {@code source}, se usa el slug del productor ({@code vehicle} o {@code driver}). Ignora los campos
- * desconocidos del sobre y de {@code data} (criterio 5). El instante se acepta con cualquier desfase ISO 8601 y se
- * compara como instante (criterio 4). Cualquier otro mensaje es inválido.
+ * desconocidos del sobre y de {@code data} (criterio 5). {@code occurred_at} se acepta con cualquier desfase ISO 8601
+ * y se compara como instante (criterio 4). Cualquier otro mensaje es inválido.
  */
 public final class OwnerEventMessageMapper {
 
@@ -52,17 +50,16 @@ public final class OwnerEventMessageMapper {
 
 	private static final Map<String, SupportedEvent> SUPPORTED_EVENTS = Map.of(
 			"driver_activated_event",
-			new SupportedEvent(OwnerType.DRIVER, OwnerReplicaAction.ACTIVATE, DRIVER_SOURCE, OCCURRED_AT, "driver_id",
-					"full_name", MAX_FULL_NAME_LENGTH),
+			new SupportedEvent(OwnerType.DRIVER, OwnerReplicaAction.ACTIVATE, DRIVER_SOURCE, "driver_id", "full_name",
+					MAX_FULL_NAME_LENGTH),
 			"driver_deactivated_event",
-			new SupportedEvent(OwnerType.DRIVER, OwnerReplicaAction.DEACTIVATE, DRIVER_SOURCE, OCCURRED_AT,
-					"driver_id", null, 0),
+			new SupportedEvent(OwnerType.DRIVER, OwnerReplicaAction.DEACTIVATE, DRIVER_SOURCE, "driver_id", null, 0),
 			"vehicle_created_event",
-			new SupportedEvent(OwnerType.VEHICLE, OwnerReplicaAction.ACTIVATE, VEHICLE_SOURCE, "timestamp",
-					"vehicle_id", "plate", MAX_LICENSE_PLATE_LENGTH),
+			new SupportedEvent(OwnerType.VEHICLE, OwnerReplicaAction.ACTIVATE, VEHICLE_SOURCE, "vehicle_id", "plate",
+					MAX_LICENSE_PLATE_LENGTH),
 			"vehicle_deleted_event",
-			new SupportedEvent(OwnerType.VEHICLE, OwnerReplicaAction.DEACTIVATE, VEHICLE_SOURCE, OCCURRED_AT,
-					"vehicle_id", null, 0));
+			new SupportedEvent(OwnerType.VEHICLE, OwnerReplicaAction.DEACTIVATE, VEHICLE_SOURCE, "vehicle_id", null,
+					0));
 
 	private final JsonMapper jsonMapper;
 
@@ -86,8 +83,7 @@ public final class OwnerEventMessageMapper {
 					"Message Attribute event_type ausente o no soportado: " + eventType, rawEventId);
 		}
 		String source = source(envelope, supported, rawEventId);
-		Instant occurredAt = instant(text(envelope, supported.occurredAtField()), supported.occurredAtField(),
-				rawEventId);
+		Instant occurredAt = instant(text(envelope, OCCURRED_AT), rawEventId);
 
 		JsonNode data = envelope.path("data");
 		if (!data.isObject()) {
@@ -144,15 +140,15 @@ public final class OwnerEventMessageMapper {
 		return boundedText(envelope, "source", MAX_SOURCE_LENGTH, rawEventId);
 	}
 
-	private static Instant instant(String value, String field, String rawEventId) {
+	private static Instant instant(String value, String rawEventId) {
 		if (value == null) {
-			throw new InvalidOwnerEventMessageException(field + " es obligatorio", rawEventId);
+			throw new InvalidOwnerEventMessageException(OCCURRED_AT + " es obligatorio", rawEventId);
 		}
 		try {
 			return OffsetDateTime.parse(value).toInstant();
 		}
 		catch (DateTimeParseException ex) {
-			throw new InvalidOwnerEventMessageException(field + " no es una fecha y hora ISO 8601 con desfase",
+			throw new InvalidOwnerEventMessageException(OCCURRED_AT + " no es una fecha y hora ISO 8601 con desfase",
 					rawEventId, ex);
 		}
 	}
@@ -184,7 +180,7 @@ public final class OwnerEventMessageMapper {
 	}
 
 	private record SupportedEvent(OwnerType ownerType, OwnerReplicaAction action, String defaultSource,
-			String occurredAtField, String idField, String labelField, int maxLabelLength) {
+			String idField, String labelField, int maxLabelLength) {
 	}
 
 }

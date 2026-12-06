@@ -1,6 +1,6 @@
 # **DAS – Servicio de Documentación y Seguros (FleetOps)**
 
-*Equipo Documentación y Seguros · Versión 0.13 · Noviembre 2026*
+*Equipo Documentación y Seguros · Versión 0.14 · Diciembre 2026*
 
 **Registro de cambios**
 
@@ -19,6 +19,7 @@
 | 0.11 | 24-11-2026 | Se implementa el publicador del outbox (ADR-DOC-05), sin historia propia: publica los eventos de las historias existentes. Decisiones del equipo: (D-1) entrega «al menos una vez» y consumidores idempotentes por event\_id; (D-2) un error transitorio deja el evento en PENDING y se reintenta en cada ciclo, sin espera creciente; solo un rechazo del propio evento lo pasa a FAILED; (D-3) ARN del tópico en MESSAGING\_DOCUMENT\_TOPIC\_ARN; (D-4) los eventos acumulados mientras la mensajería estuvo apagada se publican en orden ascendente; (D-5) las filas PUBLISHED se conservan (punto abierto 19); (D-6) todos los equipos en la misma cuenta de AWS; (D-8) consulta cada 2 s en lotes de 50 y aviso inmediato tras cada commit (8.1, 10, 12) |
 | 0.12 | 24-11-2026 | Se implementa HU-DOC-12 (GET /documents/validity-check, sección 7). Precisiones de implementación, sin cambiar el contrato: (1) Un propietario dado de baja en la réplica nunca es apto, aunque se pida en owner\_ids; un owner\_id que no está en la réplica tampoco aparece. (2) Documento vigente: uno activo (VALID, EXPIRING\_SOON o EXPIRED) con expiration\_date igual o posterior a valid\_until; en PROPERTY\_CARD, uno en VALID. Los tipos obligatorios salen del catálogo document\_types (ADR-DOC-10). (3) valid\_until igual a la fecha actual es válido. (4) data se ordena por placa o nombre y después por owner\_id, para paginar de forma estable. (5) owner\_ids vacío equivale a omitirlo; los repetidos cuentan una vez; un elemento vacío o que no es UUID da 400. (6) La regla se evalúa en la base de datos (consulta de solo lectura), para paginar sobre los aptos sin cargar a todos los propietarios. |
 | 0.13 | 25-11-2026 | Decisión: todo event\_id es un UUID estándar de 128 bits en texto canónico (36 caracteres con guiones), versión 7 (RFC 9562), generado por la aplicación y no determinista. Reemplaza el event\_id determinista de los jobs (v0.10, HU-DOC-06 criterio 2 y HU-DOC-07 criterio 1): document\_expiring\_soon\_event usa ahora el mismo generador UUIDv7 que el registro. La garantía contra duplicados no cambia: issued\_alerts (documento + umbral) y scheduled\_job\_runs (fecha) se guardan en la misma transacción que el evento; y los consumidores descartan los event\_id repetidos por la entrega «al menos una vez» (8.1, 11, ADR-DOC-02) |
+| 0.14 | 06-12-2026 | Las pruebas de integración en AWS muestran que Vehículos publica vehicle\_created\_event con el sobre estándar de FleetOps (event\_id, event\_type, occurred\_at, source, correlation\_id y data), sin `timestamp`. Se corrige el consumidor: el instante sale siempre de occurred\_at y `timestamp` no se reconoce en ningún evento. Se reemplaza el ejemplo del alta por el mensaje real (8.2) |
 
 ## **1\. Introducción y alcance**
 
@@ -244,18 +245,20 @@ Ejemplo confirmado por Conductores (raw message delivery; Message Attribute `eve
 }
 ```
 
-Cuerpos entregados por Vehículos (15-11-2026), que el equipo da como versión final. El alta se publica con el Message Attribute `event_type` = `vehicle_created_event`; su cuerpo lleva event\_type `VEHICLE_CREATED`, el instante en `timestamp` (UTC) y no trae source ni correlation\_id. La baja se publica con `event_type` = `vehicle_deleted_event`. Los campos que este servicio no usa se ignoran (criterio 5); status no se usa: is\_active depende solo del alta y de la baja.
+Eventos de Vehículos. El alta se publica con el Message Attribute `event_type` = `vehicle_created_event` y la baja con `vehicle_deleted_event`. Ambos usan el sobre estándar de FleetOps: event\_id, event\_type, occurred\_at, source, correlation\_id y data. El ejemplo del alta es un mensaje real de la cola (pruebas de integración en AWS, 06-12-2026). Los campos que este servicio no usa se ignoran (criterio 5); status no se usa: is\_active depende solo del alta y de la baja.
 
 ```json
 {
-  "event_id": "9b1d3c2e-7a4f-4e8b-a1c2-3d4e5f6a7b8c",
-  "event_type": "VEHICLE_CREATED",
-  "timestamp": "2026-11-08T14:43:00Z",
   "data": {
-    "vehicle_id": "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", "plate": "ABC-123", "vehicle_type": "Camion",
-    "brand": "Chevrolet", "model": "NHR", "year": 2022, "color": "Blanco",
-    "notes": "En perfecto estado operacional", "odometer_km": 45000, "status": "Activo"
-  }
+    "year": 2019, "brand": "Mazda", "color": "Azul", "model": "cx30", "notes": "Todo bien",
+    "plate": "TTO222", "status": "ACTIVE", "vehicle_id": "14cb46e5-a21a-4f5b-a79b-823647221c0a",
+    "odometer_km": 19000.0, "vehicle_type": "CAR", "version_number": 0
+  },
+  "source": "vehicle",
+  "event_id": "3bc11f55-877a-43db-b23b-57b3b4613bad",
+  "event_type": "vehicle_created_event",
+  "occurred_at": "2026-12-06T11:02:37.703-05:00",
+  "correlation_id": "39a35a10-1e19-4aed-9054-21d93d8f5414"
 }
 ```
 
@@ -273,8 +276,8 @@ Cuerpos entregados por Vehículos (15-11-2026), que el equipo da como versión f
 
 Reglas del consumidor (HU-DOC-10):
 - **Filtro:** cada cola tiene su propio FilterPolicy de SNS→SQS sobre el Message Attribute event\_type (FilterPolicyScope = MessageAttributes; ADR-DOC-14), para recibir solo sus tipos de evento. Nunca se filtra por el cuerpo: un mensaje sin el atributo no llega a la cola.
-- **Tipo de evento:** lo decide el Message Attribute event\_type, que es también el que se guarda en processed\_events. El event\_type del cuerpo no se usa (en el alta de vehículos vale `VEHICLE_CREATED`).
-- **Cuerpo por evento:** cada cuerpo se lee tal como lo publica su productor. El instante sale de `timestamp` en vehicle\_created\_event y de `occurred_at` en los demás, con cualquier desfase ISO 8601 (-05:00 o UTC); si falta source, se usa el slug del productor (`vehicle` o `driver`).
+- **Tipo de evento:** lo decide el Message Attribute event\_type, que es también el que se guarda en processed\_events. El event\_type del cuerpo no se usa.
+- **Sobre:** todos los eventos traen el sobre estándar. El instante sale siempre de `occurred_at`, con cualquier desfase ISO 8601 (-05:00 o UTC); `timestamp` no es parte del sobre y no se reconoce. Si falta source, se usa el slug del productor (`vehicle` o `driver`).
 - **Confirmación:** el mensaje se borra (Delete) solo tras procesarlo con éxito; si no, vuelve a ser visible al expirar el visibility timeout.
 - **Idempotencia:** el event\_id se guarda en processed\_events en la misma transacción que la réplica.
 - **Orden:** se descartan los eventos más antiguos que el ya aplicado, comparando el occurred\_at del evento con last\_event\_at de la réplica (no se usa record\_version). occurred\_at llega con el desfase de Colombia (-05:00), como todas las marcas de tiempo de FleetOps; se compara como instante, así que un desfase distinto no altera el orden.
