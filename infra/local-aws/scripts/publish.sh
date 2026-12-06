@@ -2,8 +2,8 @@
 # Publica un evento de ejemplo como lo haría su productor: el sobre JSON en el cuerpo y el Message Attribute
 # event_type, por el que filtran las suscripciones (HU-DOC-10, ADR-DOC-14).
 #
-# El valor del Message Attribute se pasa aparte porque puede diferir del event_type del cuerpo: el alta de
-# vehículos lleva VEHICLE_CREATED en el cuerpo y vehicle_created_event en el atributo.
+# El valor del Message Attribute se pasa aparte: es el que filtra la suscripción y el que usa el consumidor; el
+# event_type del cuerpo no se usa.
 #
 # Uso: publish.sh <nombre del tópico> <valor de event_type> <archivo JSON>
 #   publish.sh fleetops_vehicle_events vehicle_created_event /events/vehicle_created_event.json

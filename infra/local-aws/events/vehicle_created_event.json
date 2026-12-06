@@ -1,17 +1,20 @@
 {
-  "event_id": "9b1d3c2e-7a4f-4e8b-a1c2-3d4e5f6a7b8c",
-  "event_type": "VEHICLE_CREATED",
-  "timestamp": "2026-11-08T14:43:00Z",
   "data": {
-    "vehicle_id": "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
-    "plate": "ABC-123",
-    "vehicle_type": "Camion",
-    "brand": "Chevrolet",
-    "model": "NHR",
     "year": 2022,
+    "brand": "Chevrolet",
     "color": "Blanco",
+    "model": "NHR",
     "notes": "En perfecto estado operacional",
-    "odometer_km": 45000,
-    "status": "Activo"
-  }
+    "plate": "ABC-123",
+    "status": "ACTIVE",
+    "vehicle_id": "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
+    "odometer_km": 45000.0,
+    "vehicle_type": "TRUCK",
+    "version_number": 0
+  },
+  "source": "vehicle",
+  "event_id": "9b1d3c2e-7a4f-4e8b-a1c2-3d4e5f6a7b8c",
+  "event_type": "vehicle_created_event",
+  "occurred_at": "2026-11-08T09:43:00.000-05:00",
+  "correlation_id": "39a35a10-1e19-4aed-9054-21d93d8f5414"
 }

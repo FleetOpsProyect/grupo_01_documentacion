@@ -96,8 +96,8 @@ public interface DocumentJpaRepository extends JpaRepository<DocumentJpaEntity, 
 		WHERE (:ownerType IS NULL OR d.ownerType = :ownerType)
 		  AND (:ownerId IS NULL OR d.ownerId = :ownerId)
 		  AND (:documentType IS NULL OR d.documentType = :documentType)
-		  AND (:expirationDateFrom IS NULL OR d.expirationDate >= :expirationDateFrom)
-		  AND (:expirationDateTo IS NULL OR d.expirationDate <= :expirationDateTo)
+		  AND (CAST(:expirationDateFrom AS LocalDate) IS NULL OR d.expirationDate >= :expirationDateFrom)
+		  AND (CAST(:expirationDateTo AS LocalDate) IS NULL OR d.expirationDate <= :expirationDateTo)
 		  AND (
 		    (:status IS NULL AND d.status <> 'CANCELLED')
 		    OR (:status = 'CANCELLED' AND d.status = 'CANCELLED')

@@ -124,6 +124,29 @@ psql -h localhost -p 5434 -U documents_app -d fleetops_documents
 
 > Si ya tenía un `.env` creado antes de este cambio, agréguele la línea `DB_HOST_PORT=5434`. Sin ella, `docker compose up` falla al no poder resolver el puerto.
 
+### Documentación de la API (Swagger)
+
+Con el servicio arriba, la documentación viva queda publicada en el mismo puerto de la API (`APP_PORT`, 8081 por defecto):
+
+| Qué | URL |
+| :-- | :-- |
+| Swagger UI (probar los endpoints) | `http://localhost:8081/swagger-ui.html` |
+| Contrato OpenAPI 3.1 (JSON) | `http://localhost:8081/v3/api-docs` |
+| Contrato OpenAPI 3.1 (YAML) | `http://localhost:8081/v3/api-docs.yaml` |
+| Contrato exportado al repositorio | [`docs/openapi.yaml`](docs/openapi.yaml) |
+
+- **Cubre los 10 endpoints**, incluido `GET /health`, con ejemplos de petición y de respuesta para cada caso. Los ejemplos de error son los mensajes reales del servicio.
+- **Probar con datos de ejemplo:** los ejemplos de petición usan los vehículos y conductores de `database/` (`01960000-0000-7000-8000-000000000001` en adelante), así que «Try it out» funciona sin preparar nada. Cambie el `document_number` entre intentos: repetirlo da 409, que también está documentado.
+- **Compartirla:** para quien no tenga el servicio corriendo, entregue `docs/openapi.yaml` (se abre en <https://editor.swagger.io> o se importa en Postman o Insomnia). Es el mismo archivo que se publica en el repositorio de contratos del DAS (sec. 5).
+- **Mantenerla al día:** `OpenApiContractTest` falla si cambia un endpoint, un DTO o un ejemplo y `docs/openapi.yaml` no se regeneró. Para actualizarlo tras un cambio intencional:
+
+  ```powershell
+  $env:OPENAPI_UPDATE='true'; ./gradlew test --tests '*OpenApiContractTest'
+  ```
+
+  (en bash: `OPENAPI_UPDATE=true ./gradlew test --tests '*OpenApiContractTest'`). Revise el `git diff` de `docs/openapi.yaml` antes de confirmar.
+- **Seguridad:** la API todavía no tiene autenticación, así que en un ambiente accesible por otras personas cualquiera podría crear, anular o corregir documentos desde «Try it out». En esos ambientes ponga `OPENAPI_ENABLED=false` en `.env`: se apagan la interfaz y el contrato, y `/swagger-ui.html` y `/v3/api-docs` responden 404.
+
 ## 3. Ejecutar sin Docker
 
 Se necesita un PostgreSQL 18 o superior con el esquema creado. Por ejemplo, uno temporal con los mismos scripts:
@@ -419,7 +442,7 @@ Grafana queda en `http://<IP pública de la EC2>:3000`. La IP cambia cada vez qu
 **Limitaciones de esta versión**
 - Solo HU-DOC-01 y HU-DOC-02. `Location` apunta a `GET /documents/{id}`, pero ese endpoint (HU-DOC-03) todavía no existe y responde 404.
 - Los eventos propios quedan en `outbox_events` como PENDING: el publicador SNS del outbox todavía no existe.
-- Vehículos confirmó sus eventos el 15-11-2026: Message Attribute `vehicle_created_event` y `vehicle_deleted_event`. Sus cuerpos son la versión final: el del alta lleva `event_type` `VEHICLE_CREATED`, el instante en `timestamp` y no trae `source`; el consumidor toma el tipo del Message Attribute. `driver_deactivated_event` sigue siendo un SUPUESTO (P-04).
+- Vehículos confirmó sus eventos el 15-11-2026: Message Attribute `vehicle_created_event` y `vehicle_deleted_event`. Ambos usan el sobre estándar (`event_id`, `event_type`, `occurred_at`, `source`, `correlation_id`, `data`); el consumidor toma el tipo del Message Attribute y el instante de `occurred_at` (verificado con mensajes reales en AWS el 06-12-2026). `driver_deactivated_event` sigue siendo un SUPUESTO (P-04).
 - Al eliminar un vehículo, sus documentos se conservan pero ya no requieren seguimiento: el job de vigencia (HU-DOC-06/07), cuando exista, los omite (HU-DOC-06).
 - Una baja que llega antes que el alta de la misma entidad se registra como procesada sin efecto (no hay fila que desactivar); si después llega el alta, la entidad queda activa. Se resuelve cuando los productores garanticen el orden o publiquen el estado completo.
 - `docker-compose.yml` monta `database/document_seed_dev.sql` también en el servidor (`deploy.yml` usa el mismo compose). Con las réplicas ya alimentadas por eventos, conviene sacar la semilla del compose de producción.

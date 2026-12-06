@@ -238,8 +238,8 @@ class OwnerReplicaSyncIT {
 	}
 
 	/**
-	 * Cuerpo definitivo del alta de Vehículos (event_type VEHICLE_CREATED en el cuerpo, timestamp, sin source),
-	 * publicado con el Message Attribute event_type = vehicle_created_event. Después se registra el SOAT.
+	 * Alta de Vehículos con la forma del mensaje real de su cola (sobre estándar, 06-12-2026), publicada con el
+	 * Message Attribute event_type = vehicle_created_event. Después se registra el SOAT.
 	 */
 	@Test
 	void should_create_the_vehicle_replica_from_the_vehicles_team_sample() throws Exception {
@@ -248,7 +248,7 @@ class OwnerReplicaSyncIT {
 
 		// Act
 		publish(vehicleTopic, "vehicle_created_event",
-				vehicleCreated(UUID.randomUUID(), vehicle, "2026-11-08T14:43:00Z"));
+				vehicleCreated(UUID.randomUUID(), vehicle, "2026-11-08T09:43:00.703-05:00"));
 
 		// Assert
 		await().atMost(TIMEOUT).untilAsserted(() -> assertThat(this.jdbc.queryForList(
@@ -266,7 +266,7 @@ class OwnerReplicaSyncIT {
 		// Arrange
 		UUID vehicle = UUID.randomUUID();
 		publish(vehicleTopic, "vehicle_created_event",
-				vehicleCreated(UUID.randomUUID(), vehicle, "2026-11-08T14:43:00Z"));
+				vehicleCreated(UUID.randomUUID(), vehicle, "2026-11-08T09:43:00.703-05:00"));
 		await().atMost(TIMEOUT)
 			.until(() -> this.jdbc.queryForList("SELECT is_active FROM document.vehicle_replica WHERE vehicle_id = ?",
 					Boolean.class, vehicle), rows -> rows.equals(List.of(true)));
@@ -315,7 +315,8 @@ class OwnerReplicaSyncIT {
 		UUID vehicle = UUID.randomUUID();
 
 		// Act
-		publishWithoutAttributes(vehicleTopic, vehicleCreated(UUID.randomUUID(), vehicle, "2026-11-08T14:43:00Z"));
+		publishWithoutAttributes(vehicleTopic,
+				vehicleCreated(UUID.randomUUID(), vehicle, "2026-11-08T09:43:00.703-05:00"));
 
 		// Assert
 		await().during(Duration.ofSeconds(3))
@@ -328,12 +329,14 @@ class OwnerReplicaSyncIT {
 		sns.publish(b -> b.topicArn(topicArn).message(body));
 	}
 
-	private static String vehicleCreated(UUID eventId, UUID vehicle, String timestamp) {
+	private static String vehicleCreated(UUID eventId, UUID vehicle, String occurredAt) {
 		return """
-				{"event_id": "%s", "event_type": "VEHICLE_CREATED", "timestamp": "%s",
-				 "data": {"vehicle_id": "%s", "plate": "ABC-123", "vehicle_type": "Camion", "brand": "Chevrolet",
-				          "model": "NHR", "year": 2022, "color": "Blanco", "notes": "En perfecto estado operacional",
-				          "odometer_km": 45000, "status": "Activo"}}""".formatted(eventId, timestamp, vehicle);
+				{"data": {"year": 2019, "brand": "Mazda", "color": "Azul", "model": "cx30", "notes": "Todo bien",
+				          "plate": "ABC-123", "status": "ACTIVE", "vehicle_id": "%s", "odometer_km": 19000.0,
+				          "vehicle_type": "CAR", "version_number": 0},
+				 "source": "vehicle", "event_id": "%s", "event_type": "vehicle_created_event",
+				 "occurred_at": "%s", "correlation_id": "%s"}""".formatted(vehicle, eventId, occurredAt,
+				UUID.randomUUID());
 	}
 
 	private static String soat(UUID vehicle) {

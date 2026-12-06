@@ -70,6 +70,8 @@ services:
       BUSINESS_TIME_ZONE: ${BUSINESS_TIME_ZONE}
       ALERT_THRESHOLD_DAYS: ${ALERT_THRESHOLD_DAYS}
       LOG_LEVEL: ${LOG_LEVEL}
+      # Swagger UI y /v3/api-docs. Con valor por defecto: un .env sin esta variable los deja encendidos
+      OPENAPI_ENABLED: ${OPENAPI_ENABLED:-true}
       JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS}
       # Mensajería (HU-DOC-10). Con valor por defecto vacío: un .env sin estas variables deja la mensajería
       # apagada y el servicio arranca igual que antes
