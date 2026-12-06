@@ -1,0 +1,2421 @@
+openapi: 3.1.0
+info:
+  description: |
+    API REST del servicio de **Documentación y Seguros** de FleetOps. Controla la vigencia del SOAT, la revisión tecnomecánica y la licencia de conducción, verifica que cada vehículo tenga su tarjeta de propiedad y avisa **antes** de que un documento venza.
+
+    ### Cómo probarla
+    1. Con `docker compose up`, la base trae propietarios de prueba (`database/document_seed_dev.sql`): vehículos activos `01960000-0000-7000-8000-000000000001` (ABC123) y `...0002` (DEF456), vehículo dado de baja `...0003`; conductor activo `01960000-0000-7000-8000-000000000101` y conductor inactivo `...0102`.
+    2. Cada operación trae ejemplos que usan esos ids: abra la operación, pulse **Try it out** y **Execute**.
+    3. Para repetir un registro, cambie `document_number`: es único por tipo de documento.
+    4. Un propietario tiene como máximo un documento activo por tipo. Para cambiarlo, use la renovación.
+
+    ### Convenciones
+    - JSON en `snake_case`. Fechas `YYYY-MM-DD`. Marcas de tiempo ISO 8601 con el desfase de Colombia (`-05:00`).
+    - `VALID`, `EXPIRING_SOON` y `EXPIRED` se calculan por fecha (America/Bogota) en cada consulta. `REPLACED` y `CANCELLED` son estados finales.
+    - Errores en Problem Details (RFC 9457), con mensajes en español y `detalles` por campo en los 422: **400** parámetro o JSON inválido, **404** no existe, **409** conflicto, **422** regla de negocio, **503** base de datos no disponible.
+    - Paginación: `page` desde 0 y `size` de 1 a 100 (20 por defecto).
+    - `X-Correlation-Id`: opcional en la petición (UUID); toda respuesta lo incluye y sirve para rastrear la operación en los logs.
+    - Sin autenticación: los roles están por definir en el SAD general (DAS sec. 10).
+
+    ### Referencias
+    DAS: `context/G01_DAS_Documentos.md` · Endpoints y eventos: `docs/G01_Endpoints_Documentacion.xlsx` · Historias de usuario: `docs/G01_Historias_Usuario.md`
+  title: "FleetOps · Documentación y Seguros: API REST"
+  version: 0.0.1-SNAPSHOT
+servers:
+- description: Este servidor
+  url: /
+tags:
+- description: "Registro, consulta, corrección, anulación y renovación de documentos\
+    \ (HU-DOC-01 a 05)."
+  name: Documentos
+- description: "Documentos por vencer, cumplimiento y vigencia de la documentació\
+    n obligatoria (HU-DOC-08, 09 y 12). Son de solo lectura."
+  name: Consultas de gestión
+- description: Salud del servicio (HU-DOC-11).
+  name: Operación
+paths:
+  /documents:
+    get:
+      description: |-
+        Lista documentos con filtros combinables y paginación (HU-DOC-03). Todos los filtros son opcionales.
+
+        - Orden: por `expiration_date` ascendente; los que no vencen (PROPERTY_CARD) van al final.
+        - Sin filtro de estado, **no** incluye los `CANCELLED`: pídalos con `status=CANCELLED`.
+        - `VALID`, `EXPIRING_SOON` y `EXPIRED` se evalúan con la fecha actual, no con el estado guardado.
+        - `owner_id` exige `owner_type`.
+        - `expiration_date_from` y `expiration_date_to` filtran por rango de vencimiento, inclusivo; se pueden usar por separado. Los documentos que no vencen no aparecen si se usa alguno.
+      operationId: listDocuments
+      parameters:
+      - description: Tipo de propietario. Obligatorio si se envía owner_id.
+        in: query
+        name: owner_type
+        required: false
+        schema:
+          type: string
+          enum:
+          - VEHICLE
+          - DRIVER
+      - description: Vehículo o conductor.
+        example: 01960000-0000-7000-8000-000000000001
+        in: query
+        name: owner_id
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - description: Tipo de documento.
+        in: query
+        name: document_type
+        required: false
+        schema:
+          type: string
+          enum:
+          - SOAT
+          - TECHNICAL_INSPECTION
+          - PROPERTY_CARD
+          - DRIVER_LICENSE
+      - description: Estado. Por defecto se excluyen los CANCELLED.
+        in: query
+        name: status
+        required: false
+        schema:
+          type: string
+          enum:
+          - VALID
+          - EXPIRING_SOON
+          - EXPIRED
+          - REPLACED
+          - CANCELLED
+      - description: Vence en esta fecha o después (YYYY-MM-DD).
+        example: 2027-01-01
+        in: query
+        name: expiration_date_from
+        required: false
+        schema:
+          type: string
+          format: date
+      - description: Vence en esta fecha o antes (YYYY-MM-DD). No puede ser anterior
+          a expiration_date_from.
+        example: 2027-12-31
+        in: query
+        name: expiration_date_to
+        required: false
+        schema:
+          type: string
+          format: date
+      - description: "Número de página, desde 0."
+        in: query
+        name: page
+        required: false
+        schema:
+          type: integer
+          default: 0
+          minimum: 0
+      - description: "Elementos por página, de 1 a 100."
+        in: query
+        name: size
+        required: false
+        schema:
+          type: integer
+          default: 20
+          maximum: 100
+          minimum: 1
+      - $ref: "#/components/parameters/CorrelationId"
+      responses:
+        "200":
+          content:
+            application/json:
+              examples:
+                con_resultados:
+                  description: con_resultados
+                  value:
+                    content:
+                    - document_id: 019a2f4e-8b1c-7d2a-9e3f-1a2b3c4d5e6f
+                      document_type: SOAT
+                      owner_type: VEHICLE
+                      owner_id: 01960000-0000-7000-8000-000000000001
+                      document_number: AT-1300-0045-2026
+                      issuing_entity: Seguros Demo S.A.
+                      issue_date: 2026-10-01
+                      expiration_date: 2027-09-30
+                      license_category: null
+                      status: VALID
+                      days_remaining: 298
+                      previous_document_id: null
+                      cancellation_reason: null
+                      cancelled_at: null
+                      created_at: 2026-12-06T10:22:38.127143-05:00
+                      updated_at: 2026-12-06T10:22:38.127143-05:00
+                    page: 0
+                    size: 20
+                    total_elements: 1
+                    total_pages: 1
+                sin_resultados:
+                  description: sin_resultados
+                  value:
+                    content: []
+                    page: 0
+                    size: 20
+                    total_elements: 0
+                    total_pages: 0
+              schema:
+                $ref: "#/components/schemas/DocumentPage"
+          description: Página de documentos; `content` vacío si no hay resultados.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "400":
+          content:
+            application/problem+json:
+              examples:
+                filtro_invalido:
+                  description: filtro_invalido
+                  value:
+                    title: Parámetro inválido
+                    status: 400
+                    detail: "Valor de filtro no válido: status"
+                    instance: /documents
+                size_invalido:
+                  description: size_invalido
+                  value:
+                    title: Parámetro inválido
+                    status: 400
+                    detail: El parámetro size debe estar entre 1 y 100
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "Un filtro fuera del catálogo o con formato inválido (incluidos\
+            \ owner_id y las fechas), `size` fuera de 1 a 100, `page` negativo, `owner_id`\
+            \ sin `owner_type`, o `expiration_date_from` posterior a `expiration_date_to`."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "500":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: Error interno
+                    status: 500
+                    detail: Ocurrió un error inesperado. Use el X-Correlation-Id para
+                      rastrearlo.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: Error inesperado. Use el X-Correlation-Id para rastrearlo en
+            los logs.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "503":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: Servicio no disponible
+                    status: 503
+                    detail: El servicio no puede atender la solicitud en este momento.
+                      Intente de nuevo más tarde.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: La base de datos no está disponible. Responde en menos de 2
+            segundos.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+      summary: Listar documentos
+      tags:
+      - Documentos
+    post:
+      description: |-
+        Registra el SOAT, la revisión tecnomecánica o la tarjeta de propiedad de un vehículo, o la licencia de conducción de un conductor (HU-DOC-01 y HU-DOC-02).
+
+        - El estado se calcula con la fecha actual: un documento que ya venció nace `EXPIRED`.
+        - Un propietario tiene como máximo **un documento activo por tipo** (`VALID`, `EXPIRING_SOON` o `EXPIRED`). Para cambiarlo, use la renovación.
+        - El propietario debe existir y estar activo en la réplica local.
+        - En la misma transacción se guardan el documento, su auditoría y los eventos `document_registered_event` y, si nace vencido, `document_expired_event`.
+
+        Elija un ejemplo en la lista **Examples**: hay uno por tipo de documento. Cambie `document_number` para repetir la prueba.
+      operationId: registerDocument
+      parameters:
+      - $ref: "#/components/parameters/CorrelationId"
+      requestBody:
+        content:
+          application/json:
+            examples:
+              "1_soat":
+                description: 1_soat
+                summary: SOAT de un vehículo
+                value:
+                  document_type: SOAT
+                  owner_type: VEHICLE
+                  owner_id: 01960000-0000-7000-8000-000000000001
+                  document_number: AT-1300-0045-2026
+                  issuing_entity: Seguros Demo S.A.
+                  issue_date: 2026-10-01
+                  expiration_date: 2027-09-30
+              "2_tecnomecanica":
+                description: 2_tecnomecanica
+                summary: Revisión tecnomecánica de un vehículo
+                value:
+                  document_type: TECHNICAL_INSPECTION
+                  owner_type: VEHICLE
+                  owner_id: 01960000-0000-7000-8000-000000000001
+                  document_number: RTM-554433
+                  issuing_entity: CDA Demo S.A.
+                  issue_date: 2026-10-01
+                  expiration_date: 2027-03-15
+              "3_tarjeta_de_propiedad":
+                description: 3_tarjeta_de_propiedad
+                summary: "Tarjeta de propiedad (no vence: sin expiration_date)"
+                value:
+                  document_type: PROPERTY_CARD
+                  owner_type: VEHICLE
+                  owner_id: 01960000-0000-7000-8000-000000000001
+                  document_number: TP-998877
+                  issuing_entity: Tránsito de Cali
+                  issue_date: 2020-05-10
+              "4_licencia":
+                description: 4_licencia
+                summary: "Licencia de un conductor, con su categoría"
+                value:
+                  document_type: DRIVER_LICENSE
+                  owner_type: DRIVER
+                  owner_id: 01960000-0000-7000-8000-000000000101
+                  document_number: LIC-1020304050
+                  issuing_entity: Secretaría de Movilidad de Cali
+                  issue_date: 2024-03-01
+                  expiration_date: 2034-03-01
+                  license_category: C1
+            schema:
+              $ref: "#/components/schemas/RegisterDocumentRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              examples:
+                "1_soat":
+                  description: 1_soat
+                  value:
+                    document_id: 019a2f4e-8b1c-7d2a-9e3f-1a2b3c4d5e6f
+                    document_type: SOAT
+                    owner_type: VEHICLE
+                    owner_id: 01960000-0000-7000-8000-000000000001
+                    document_number: AT-1300-0045-2026
+                    issuing_entity: Seguros Demo S.A.
+                    issue_date: 2026-10-01
+                    expiration_date: 2027-09-30
+                    license_category: null
+                    status: VALID
+                    days_remaining: 298
+                    previous_document_id: null
+                    cancellation_reason: null
+                    cancelled_at: null
+                    created_at: 2026-12-06T10:22:38.127143-05:00
+                    updated_at: 2026-12-06T10:22:38.127143-05:00
+                "2_tarjeta_de_propiedad":
+                  description: 2_tarjeta_de_propiedad
+                  value:
+                    document_id: 019a2f4e-9a2b-7c3d-8e4f-2b3c4d5e6f70
+                    document_type: PROPERTY_CARD
+                    owner_type: VEHICLE
+                    owner_id: 01960000-0000-7000-8000-000000000001
+                    document_number: TP-998877
+                    issuing_entity: Tránsito de Cali
+                    issue_date: 2020-05-10
+                    expiration_date: null
+                    license_category: null
+                    status: VALID
+                    days_remaining: null
+                    previous_document_id: null
+                    cancellation_reason: null
+                    cancelled_at: null
+                    created_at: 2026-12-06T10:22:38.225436-05:00
+                    updated_at: 2026-12-06T10:22:38.225436-05:00
+                "3_licencia":
+                  description: 3_licencia
+                  value:
+                    document_id: 019a2f4e-ab3c-7d4e-9f50-3c4d5e6f7081
+                    document_type: DRIVER_LICENSE
+                    owner_type: DRIVER
+                    owner_id: 01960000-0000-7000-8000-000000000101
+                    document_number: LIC-1020304050
+                    issuing_entity: Secretaría de Movilidad de Cali
+                    issue_date: 2024-03-01
+                    expiration_date: 2034-03-01
+                    license_category: C1
+                    status: VALID
+                    days_remaining: 2642
+                    previous_document_id: null
+                    cancellation_reason: null
+                    cancelled_at: null
+                    created_at: 2026-12-06T10:22:38.266824-05:00
+                    updated_at: 2026-12-06T10:22:38.266824-05:00
+                "4_nace_vencido":
+                  description: 4_nace_vencido
+                  summary: Documento que ya venció al registrarlo
+                  value:
+                    document_id: 019a2f4e-bc4d-7e5f-a061-4d5e6f708192
+                    document_type: SOAT
+                    owner_type: VEHICLE
+                    owner_id: 01960000-0000-7000-8000-000000000002
+                    document_number: AT-VENCIDO-1
+                    issuing_entity: Seguros Demo S.A.
+                    issue_date: 2025-10-01
+                    expiration_date: 2026-10-20
+                    license_category: null
+                    status: EXPIRED
+                    days_remaining: -47
+                    previous_document_id: null
+                    cancellation_reason: null
+                    cancelled_at: null
+                    created_at: 2026-12-06T10:22:38.298966-05:00
+                    updated_at: 2026-12-06T10:22:38.298966-05:00
+              schema:
+                $ref: "#/components/schemas/DocumentResponse"
+          description: Documento registrado.
+          headers:
+            Location:
+              description: Ruta del documento creado.
+              schema:
+                type: string
+                example: /documents/019a2f4e-8b1c-7d2a-9e3f-1a2b3c4d5e6f
+              style: simple
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "400":
+          content:
+            application/problem+json:
+              examples:
+                json_roto:
+                  description: json_roto
+                  value:
+                    title: Solicitud mal formada
+                    status: 400
+                    detail: El cuerpo de la solicitud no es un JSON válido o tiene
+                      tipos de dato incorrectos.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "JSON mal formado, o una fecha o un UUID con formato inválido."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "409":
+          content:
+            application/problem+json:
+              examples:
+                conductor_con_licencia_activa:
+                  description: conductor_con_licencia_activa
+                  value:
+                    title: Conflicto
+                    status: 409
+                    detail: El conductor ya tiene una licencia vigente; use la renovación
+                    instance: /documents
+                numero_repetido:
+                  description: numero_repetido
+                  value:
+                    title: Conflicto
+                    status: 409
+                    detail: Ya existe un documento SOAT no anulado con ese document_number
+                    instance: /documents
+                vehiculo_con_documento_activo:
+                  description: vehiculo_con_documento_activo
+                  value:
+                    title: Conflicto
+                    status: 409
+                    detail: El propietario ya tiene un documento SOAT activo. Para
+                      cambiarlo use la renovación
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "Ya existe un documento no anulado con ese tipo y número, o\
+            \ el propietario ya tiene un documento activo de ese tipo (incluso vencido):\
+            \ hay que renovarlo."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "422":
+          content:
+            application/problem+json:
+              examples:
+                campos_invalidos:
+                  description: campos_invalidos
+                  value:
+                    title: Datos inválidos
+                    status: 422
+                    detail: La solicitud tiene campos que no cumplen las validaciones.
+                    instance: /documents
+                    detalles:
+                    - campo: document_type
+                      mensaje: Es obligatorio
+                    - campo: issue_date
+                      mensaje: Es obligatoria
+                propietario_inactivo:
+                  description: propietario_inactivo
+                  value:
+                    title: Regla de negocio no cumplida
+                    status: 422
+                    detail: El propietario VEHICLE 01960000-0000-7000-8000-000000000003
+                      no existe o no está activo en la réplica local
+                    instance: /documents
+                tipo_no_corresponde:
+                  description: tipo_no_corresponde
+                  value:
+                    title: Regla de negocio no cumplida
+                    status: 422
+                    detail: El tipo de documento no corresponde al tipo de propietario
+                    instance: /documents
+                vencimiento_obligatorio:
+                  description: vencimiento_obligatorio
+                  value:
+                    title: Regla de negocio no cumplida
+                    status: 422
+                    detail: expiration_date es obligatoria para el tipo SOAT
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "Un campo falta o tiene un formato inválido (con `detalles`),\
+            \ o se incumple una regla de negocio: el tipo no corresponde al propietario,\
+            \ el propietario no existe o está dado de baja, expiration_date o license_category\
+            \ ausentes o no permitidas para el tipo."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "500":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: Error interno
+                    status: 500
+                    detail: Ocurrió un error inesperado. Use el X-Correlation-Id para
+                      rastrearlo.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: Error inesperado. Use el X-Correlation-Id para rastrearlo en
+            los logs.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "503":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: Servicio no disponible
+                    status: 503
+                    detail: El servicio no puede atender la solicitud en este momento.
+                      Intente de nuevo más tarde.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: La base de datos no está disponible. Responde en menos de 2
+            segundos.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+      summary: Registrar un documento
+      tags:
+      - Documentos
+  /documents/compliance:
+    get:
+      description: |-
+        Indica si el propietario tiene toda su documentación obligatoria vigente (HU-DOC-09). Es de solo lectura: no modifica datos ni publica eventos.
+
+        - **Vehículo:** cumple si tiene SOAT y TECHNICAL_INSPECTION en VALID o EXPIRING_SOON, y PROPERTY_CARD en VALID.
+        - **Conductor:** cumple si su DRIVER_LICENSE está en VALID o EXPIRING_SOON.
+
+        `missing_documents` lista los tipos obligatorios sin un documento vigente, ya sea porque no se registraron o porque están vencidos. El estado se calcula con la fecha actual (America/Bogota).
+
+        Responde 404 si el propietario no está en la réplica local. Un propietario dado de baja que sigue en la réplica responde 200 con `compliant` en false.
+      operationId: getCompliance
+      parameters:
+      - description: Tipo de propietario.
+        example: VEHICLE
+        in: query
+        name: owner_type
+        required: true
+        schema:
+          type: string
+          enum:
+          - VEHICLE
+          - DRIVER
+      - description: Vehículo o conductor. Debe existir en la réplica local.
+        example: 01960000-0000-7000-8000-000000000001
+        in: query
+        name: owner_id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/CorrelationId"
+      responses:
+        "200":
+          content:
+            application/json:
+              examples:
+                cumple:
+                  description: cumple
+                  summary: Vehículo con toda su documentación vigente
+                  value:
+                    owner_type: VEHICLE
+                    owner_id: 01960000-0000-7000-8000-000000000001
+                    evaluated_on: 2026-12-06
+                    compliant: true
+                    documents:
+                    - document_id: 019a2f4e-8b1c-7d2a-9e3f-1a2b3c4d5e6f
+                      document_type: SOAT
+                      status: VALID
+                      expiration_date: 2027-09-30
+                      days_remaining: 298
+                    - document_id: 019a2f4e-cd5e-7f60-b172-5e6f708192a3
+                      document_type: TECHNICAL_INSPECTION
+                      status: VALID
+                      expiration_date: 2027-03-15
+                      days_remaining: 99
+                    - document_id: 019a2f4e-9a2b-7c3d-8e4f-2b3c4d5e6f70
+                      document_type: PROPERTY_CARD
+                      status: VALID
+                      expiration_date: null
+                      days_remaining: null
+                    missing_documents: []
+                no_cumple:
+                  description: no_cumple
+                  summary: Vehículo sin documentos vigentes
+                  value:
+                    owner_type: VEHICLE
+                    owner_id: 01960000-0000-7000-8000-000000000003
+                    evaluated_on: 2026-12-06
+                    compliant: false
+                    documents: []
+                    missing_documents:
+                    - SOAT
+                    - TECHNICAL_INSPECTION
+                    - PROPERTY_CARD
+              schema:
+                $ref: "#/components/schemas/ComplianceResponse"
+          description: Resultado de la evaluación.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "400":
+          content:
+            application/problem+json:
+              examples:
+                parametros:
+                  description: parametros
+                  value:
+                    title: Parámetro inválido
+                    status: 400
+                    detail: Los parámetros owner_type y owner_id son obligatorios
+                      y válidos
+                    instance: /documents/compliance
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "Falta owner_type u owner_id, o alguno tiene un formato invá\
+            lido."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "404":
+          content:
+            application/problem+json:
+              examples:
+                no_existe:
+                  description: no_existe
+                  value:
+                    title: Recurso no encontrado
+                    status: 404
+                    detail: Propietario no encontrado
+                    instance: /documents/compliance
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: El propietario no existe en la réplica local.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "500":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: Error interno
+                    status: 500
+                    detail: Ocurrió un error inesperado. Use el X-Correlation-Id para
+                      rastrearlo.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: Error inesperado. Use el X-Correlation-Id para rastrearlo en
+            los logs.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "503":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: Servicio no disponible
+                    status: 503
+                    detail: El servicio no puede atender la solicitud en este momento.
+                      Intente de nuevo más tarde.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: La base de datos no está disponible. Responde en menos de 2
+            segundos.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+      summary: Consultar el cumplimiento documental de un vehículo o conductor
+      tags:
+      - Consultas de gestión
+  /documents/expiring-soon:
+    get:
+      description: |-
+        Lista los documentos activos que vencen entre hoy y hoy + `days` (HU-DOC-08), del que vence primero al que vence después. Cada uno trae la placa del vehículo o el nombre del conductor, tomados de la réplica local. Es de solo lectura.
+
+        Un documento que vence hoy aparece con `days_remaining` 0. PROPERTY_CARD nunca aparece: no vence. Si no se envía `days`, se usan 30.
+      operationId: listExpiringSoonDocuments
+      parameters:
+      - description: "Horizonte en días, de 1 a 365. Por defecto 30."
+        in: query
+        name: days
+        required: false
+        schema:
+          type: integer
+          default: 30
+          maximum: 365
+          minimum: 1
+      - description: Tipo de documento. PROPERTY_CARD no se admite porque no vence.
+        in: query
+        name: document_type
+        required: false
+        schema:
+          type: string
+          enum:
+          - SOAT
+          - TECHNICAL_INSPECTION
+          - DRIVER_LICENSE
+      - description: Tipo de propietario.
+        in: query
+        name: owner_type
+        required: false
+        schema:
+          type: string
+          enum:
+          - VEHICLE
+          - DRIVER
+      - description: "Número de página, desde 0."
+        in: query
+        name: page
+        required: false
+        schema:
+          type: integer
+          default: 0
+          minimum: 0
+      - description: "Elementos por página, de 1 a 100."
+        in: query
+        name: size
+        required: false
+        schema:
+          type: integer
+          default: 20
+          maximum: 100
+          minimum: 1
+      - $ref: "#/components/parameters/CorrelationId"
+      responses:
+        "200":
+          content:
+            application/json:
+              examples:
+                por_vencer:
+                  description: por_vencer
+                  value:
+                    horizon_days: 30
+                    evaluated_on: 2026-12-06
+                    content:
+                    - document_id: 019a2f4e-cd5e-7f60-b172-5e6f708192a3
+                      document_type: TECHNICAL_INSPECTION
+                      owner_type: VEHICLE
+                      owner_id: 01960000-0000-7000-8000-000000000001
+                      document_number: RTM-554433
+                      license_plate: ABC123
+                      full_name: null
+                      expiration_date: 2026-12-20
+                      days_remaining: 14
+                      status: EXPIRING_SOON
+                    - document_id: 019a2f4e-de6f-7071-8283-6f708192a3b4
+                      document_type: DRIVER_LICENSE
+                      owner_type: DRIVER
+                      owner_id: 01960000-0000-7000-8000-000000000101
+                      document_number: LIC-1020304050
+                      license_plate: null
+                      full_name: Conductor Demo Activo
+                      expiration_date: 2026-12-31
+                      days_remaining: 25
+                      status: EXPIRING_SOON
+                    page: 0
+                    size: 20
+                    total_elements: 2
+                    total_pages: 1
+              schema:
+                $ref: "#/components/schemas/ExpiringSoonResponse"
+          description: Página de documentos por vencer; `content` vacío si no hay.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "400":
+          content:
+            application/problem+json:
+              examples:
+                days_invalido:
+                  description: days_invalido
+                  value:
+                    title: Parámetro inválido
+                    status: 400
+                    detail: El parámetro days debe ser un entero entre 1 y 365
+                    instance: /documents/expiring-soon
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "`days` no es un entero de 1 a 365, `document_type` es PROPERTY_CARD\
+            \ o no existe, o un parámetro de filtro o de paginación es inválido."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "500":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: Error interno
+                    status: 500
+                    detail: Ocurrió un error inesperado. Use el X-Correlation-Id para
+                      rastrearlo.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: Error inesperado. Use el X-Correlation-Id para rastrearlo en
+            los logs.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "503":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: Servicio no disponible
+                    status: 503
+                    detail: El servicio no puede atender la solicitud en este momento.
+                      Intente de nuevo más tarde.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: La base de datos no está disponible. Responde en menos de 2
+            segundos.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+      summary: Consultar los documentos próximos a vencer
+      tags:
+      - Consultas de gestión
+  /documents/validity-check:
+    get:
+      description: |-
+        Devuelve los vehículos o conductores cuyos documentos obligatorios están **vigentes hasta la fecha dada** (HU-DOC-12). Es de solo lectura.
+
+        Un propietario es apto si cada tipo obligatorio tiene un documento activo con `expiration_date` igual o posterior a `valid_until`. PROPERTY_CARD no vence: basta con que esté `VALID`. Si le falta un documento obligatorio, no es apto. Los propietarios no aptos no aparecen en `data`, y no se explica el motivo. Un propietario dado de baja nunca es apto.
+
+        Con `owner_ids` se evalúan solo esos propietarios (hasta 100); sin él, todos los activos de la réplica local.
+      operationId: checkValidity
+      parameters:
+      - description: Tipo de propietario a evaluar.
+        example: VEHICLE
+        in: query
+        name: owner_type
+        required: true
+        schema:
+          type: string
+          enum:
+          - VEHICLE
+          - DRIVER
+      - description: Fecha hasta la que deben estar vigentes los documentos (YYYY-MM-DD).
+          No puede ser anterior a la fecha actual.
+        example: 2026-12-31
+        in: query
+        name: valid_until
+        required: true
+        schema:
+          type: string
+          format: date
+      - description: "Hasta 100 UUID separados por coma, para evaluar solo esos propietarios.\
+          \ Si se omite, se evalúan todos los activos."
+        example: "01960000-0000-7000-8000-000000000001,01960000-0000-7000-8000-000000000002"
+        in: query
+        name: owner_ids
+        required: false
+        schema:
+          type: string
+      - description: "Número de página, desde 0."
+        in: query
+        name: page
+        required: false
+        schema:
+          type: integer
+          default: 0
+          minimum: 0
+      - description: "Elementos por página, de 1 a 100."
+        in: query
+        name: size
+        required: false
+        schema:
+          type: integer
+          default: 20
+          maximum: 100
+          minimum: 1
+      - $ref: "#/components/parameters/CorrelationId"
+      responses:
+        "200":
+          content:
+            application/json:
+              examples:
+                aptos:
+                  description: aptos
+                  value:
+                    page: 0
+                    size: 20
+                    total_elements: 1
+                    total_pages: 1
+                    data:
+                    - owner_id: 01960000-0000-7000-8000-000000000001
+                      license_plate: ABC123
+                      full_name: null
+                      documents:
+                      - document_type: SOAT
+                        expiration_date: 2027-09-30
+                      - document_type: TECHNICAL_INSPECTION
+                        expiration_date: 2027-03-15
+                      - document_type: PROPERTY_CARD
+                        expiration_date: null
+                ninguno_apto:
+                  description: ninguno_apto
+                  value:
+                    page: 0
+                    size: 20
+                    total_elements: 0
+                    total_pages: 0
+                    data: []
+              schema:
+                $ref: "#/components/schemas/ValidityCheckResponse"
+          description: Página de propietarios aptos; `data` vacío si ninguno cumple.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "400":
+          content:
+            application/problem+json:
+              examples:
+                falta_fecha:
+                  description: falta_fecha
+                  value:
+                    title: Parámetro inválido
+                    status: 400
+                    detail: El parámetro 'valid_until' es obligatorio y debe tener
+                      formato YYYY-MM-DD.
+                    instance: /documents/validity-check
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "Falta `owner_type` o `valid_until`, `owner_type` o `valid_until`\
+            \ inválidos, `owner_ids` con algo que no es un UUID o con más de 100,\
+            \ o `page` o `size` inválidos."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "422":
+          content:
+            application/problem+json:
+              examples:
+                fecha_pasada:
+                  description: fecha_pasada
+                  value:
+                    title: Regla de negocio no cumplida
+                    status: 422
+                    detail: valid_until no puede ser anterior a la fecha actual (2026-12-06).
+                    instance: /documents/validity-check
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: '`valid_until` es anterior a la fecha actual.'
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "500":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: Error interno
+                    status: 500
+                    detail: Ocurrió un error inesperado. Use el X-Correlation-Id para
+                      rastrearlo.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: Error inesperado. Use el X-Correlation-Id para rastrearlo en
+            los logs.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "503":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: Servicio no disponible
+                    status: 503
+                    detail: El servicio no puede atender la solicitud en este momento.
+                      Intente de nuevo más tarde.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: La base de datos no está disponible. Responde en menos de 2
+            segundos.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+      summary: Consultar qué vehículos o conductores tienen su documentación vigente
+        hasta una fecha
+      tags:
+      - Consultas de gestión
+  /documents/{id}:
+    get:
+      description: |-
+        Devuelve un documento por su identificador (HU-DOC-03). `status` y `days_remaining` se recalculan con la fecha actual en cada consulta: no dependen de que el job diario ya haya corrido.
+
+        También devuelve los documentos `REPLACED` y `CANCELLED`, que quedan como historial.
+      operationId: getDocument
+      parameters:
+      - description: Identificador del documento (UUID).
+        example: 019a2f4e-8b1c-7d2a-9e3f-1a2b3c4d5e6f
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/CorrelationId"
+      responses:
+        "200":
+          content:
+            application/json:
+              examples:
+                "1_vigente":
+                  description: 1_vigente
+                  value:
+                    document_id: 019a2f4e-8b1c-7d2a-9e3f-1a2b3c4d5e6f
+                    document_type: SOAT
+                    owner_type: VEHICLE
+                    owner_id: 01960000-0000-7000-8000-000000000001
+                    document_number: AT-1300-0045-2026
+                    issuing_entity: Seguros Demo S.A.
+                    issue_date: 2026-10-01
+                    expiration_date: 2027-09-30
+                    license_category: null
+                    status: VALID
+                    days_remaining: 298
+                    previous_document_id: null
+                    cancellation_reason: null
+                    cancelled_at: null
+                    created_at: 2026-12-06T10:22:38.127143-05:00
+                    updated_at: 2026-12-06T10:22:38.127143-05:00
+                "2_sin_vencimiento":
+                  description: 2_sin_vencimiento
+                  value:
+                    document_id: 019a2f4e-9a2b-7c3d-8e4f-2b3c4d5e6f70
+                    document_type: PROPERTY_CARD
+                    owner_type: VEHICLE
+                    owner_id: 01960000-0000-7000-8000-000000000001
+                    document_number: TP-998877
+                    issuing_entity: Tránsito de Cali
+                    issue_date: 2020-05-10
+                    expiration_date: null
+                    license_category: null
+                    status: VALID
+                    days_remaining: null
+                    previous_document_id: null
+                    cancellation_reason: null
+                    cancelled_at: null
+                    created_at: 2026-12-06T10:22:38.225436-05:00
+                    updated_at: 2026-12-06T10:22:38.225436-05:00
+                "3_anulado":
+                  description: 3_anulado
+                  value:
+                    document_id: 019a2f4e-8b1c-7d2a-9e3f-1a2b3c4d5e6f
+                    document_type: SOAT
+                    owner_type: VEHICLE
+                    owner_id: 01960000-0000-7000-8000-000000000001
+                    document_number: AT-1300-0045-2026
+                    issuing_entity: Seguros Demo S.A.
+                    issue_date: 2026-10-01
+                    expiration_date: 2027-09-30
+                    license_category: null
+                    status: CANCELLED
+                    days_remaining: null
+                    previous_document_id: null
+                    cancellation_reason: Se registró con la placa de otro vehículo
+                    cancelled_at: 2026-12-06T11:10:00-05:00
+                    created_at: 2026-12-06T10:22:38.127143-05:00
+                    updated_at: 2026-12-06T11:10:00-05:00
+              schema:
+                $ref: "#/components/schemas/DocumentResponse"
+          description: El documento.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "400":
+          content:
+            application/problem+json:
+              examples:
+                id_invalido:
+                  description: id_invalido
+                  value:
+                    title: Parámetro inválido
+                    status: 400
+                    detail: El identificador debe ser un UUID válido
+                    instance: /documents/abc
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: El id no es un UUID.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "404":
+          content:
+            application/problem+json:
+              examples:
+                no_existe:
+                  description: no_existe
+                  value:
+                    title: Recurso no encontrado
+                    status: 404
+                    detail: Documento no encontrado
+                    instance: /documents/01960000-0000-7000-8000-0000000000ff
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: El documento no existe.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "500":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: Error interno
+                    status: 500
+                    detail: Ocurrió un error inesperado. Use el X-Correlation-Id para
+                      rastrearlo.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: Error inesperado. Use el X-Correlation-Id para rastrearlo en
+            los logs.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "503":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: Servicio no disponible
+                    status: 503
+                    detail: El servicio no puede atender la solicitud en este momento.
+                      Intente de nuevo más tarde.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: La base de datos no está disponible. Responde en menos de 2
+            segundos.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+      summary: Consultar un documento
+      tags:
+      - Documentos
+    patch:
+      description: |-
+        Corrige los datos de un documento registrado con errores (HU-DOC-04). Es una actualización parcial: envíe solo los campos que cambian, al menos uno. Un campo ausente no se toca.
+
+        - Solo se corrige un documento activo (`VALID`, `EXPIRING_SOON` o `EXPIRED`).
+        - Se recalculan el estado y los días restantes. Si cambia `expiration_date`, se reinician las alertas ya emitidas.
+        - Corregir un documento `EXPIRED` a una fecha futura lo deja vigente y publica `document_renewed_event` (origen CORRECTION); si la corrección lo deja vencido, publica `document_expired_event`.
+        - **No se pueden modificar** `document_type`, `owner_type`, `owner_id` ni `status`: enviarlos responde 422. Para cambiar de documento, use la renovación.
+        - Los campos obligatorios no se pueden limpiar con `null`.
+      operationId: correctDocument
+      parameters:
+      - description: Identificador del documento (UUID).
+        example: 019a2f4e-8b1c-7d2a-9e3f-1a2b3c4d5e6f
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/CorrelationId"
+      requestBody:
+        content:
+          application/json:
+            examples:
+              entidad:
+                description: entidad
+                summary: Corregir la entidad que lo expidió
+                value:
+                  issuing_entity: Seguros Demo S.A.S.
+              vencimiento:
+                description: vencimiento
+                summary: Corregir la fecha de vencimiento
+                value:
+                  expiration_date: 2027-10-15
+            schema:
+              $ref: "#/components/schemas/CorrectDocumentRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              examples:
+                corregido:
+                  description: corregido
+                  value:
+                    document_id: 019a2f4e-8b1c-7d2a-9e3f-1a2b3c4d5e6f
+                    document_type: SOAT
+                    owner_type: VEHICLE
+                    owner_id: 01960000-0000-7000-8000-000000000001
+                    document_number: AT-1300-0045-2026
+                    issuing_entity: Seguros Demo S.A.S.
+                    issue_date: 2026-10-01
+                    expiration_date: 2027-10-15
+                    license_category: null
+                    status: VALID
+                    days_remaining: 313
+                    previous_document_id: null
+                    cancellation_reason: null
+                    cancelled_at: null
+                    created_at: 2026-12-06T10:22:38.127143-05:00
+                    updated_at: 2026-12-06T10:40:12.345678-05:00
+              schema:
+                $ref: "#/components/schemas/DocumentResponse"
+          description: "Documento corregido, con su estado recalculado."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "400":
+          content:
+            application/problem+json:
+              examples:
+                id_invalido:
+                  description: id_invalido
+                  value:
+                    title: Parámetro inválido
+                    status: 400
+                    detail: El identificador debe ser un UUID válido
+                    instance: /documents/abc
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "El id no es un UUID, o el JSON está mal formado."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "404":
+          content:
+            application/problem+json:
+              examples:
+                no_existe:
+                  description: no_existe
+                  value:
+                    title: Recurso no encontrado
+                    status: 404
+                    detail: Documento no encontrado
+                    instance: /documents/01960000-0000-7000-8000-0000000000ff
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: El documento no existe.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "409":
+          content:
+            application/problem+json:
+              examples:
+                estado_final:
+                  description: estado_final
+                  value:
+                    title: Conflicto
+                    status: 409
+                    detail: El documento no se puede modificar en su estado actual
+                    instance: /documents/019a2f4e-8b1c-7d2a-9e3f-1a2b3c4d5e6f
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "El documento está `REPLACED` o `CANCELLED` (estados finales),\
+            \ o el nuevo número ya existe para ese tipo en un documento no anulado."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "422":
+          content:
+            application/problem+json:
+              examples:
+                campo_no_modificable:
+                  description: campo_no_modificable
+                  value:
+                    title: Regla de negocio no cumplida
+                    status: 422
+                    detail: El tipo y el propietario del documento no se pueden modificar
+                    instance: /documents/019a2f4e-8b1c-7d2a-9e3f-1a2b3c4d5e6f
+                cuerpo_vacio:
+                  description: cuerpo_vacio
+                  value:
+                    title: Regla de negocio no cumplida
+                    status: 422
+                    detail: Debe proporcionar al menos un campo modificable
+                    instance: /documents/019a2f4e-8b1c-7d2a-9e3f-1a2b3c4d5e6f
+                fecha_mal_formada:
+                  description: fecha_mal_formada
+                  value:
+                    title: Datos inválidos
+                    status: 422
+                    detail: Los datos del documento no son válidos
+                    instance: /documents/019a2f4e-8b1c-7d2a-9e3f-1a2b3c4d5e6f
+                    type: about:blank
+                    detalles:
+                    - campo: expiration_date
+                      mensaje: Debe tener el formato YYYY-MM-DD
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "Cuerpo vacío, campo que no se puede modificar o desconocido,\
+            \ valor con formato inválido, o una regla del tipo (por ejemplo, expiration_date\
+            \ en PROPERTY_CARD)."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "500":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: Error interno
+                    status: 500
+                    detail: Ocurrió un error inesperado. Use el X-Correlation-Id para
+                      rastrearlo.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: Error inesperado. Use el X-Correlation-Id para rastrearlo en
+            los logs.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "503":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: Servicio no disponible
+                    status: 503
+                    detail: El servicio no puede atender la solicitud en este momento.
+                      Intente de nuevo más tarde.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: La base de datos no está disponible. Responde en menos de 2
+            segundos.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+      summary: Corregir un documento
+      tags:
+      - Documentos
+  /documents/{id}/cancellation:
+    post:
+      description: |-
+        Anula un documento que se registró por error (HU-DOC-04). Es una anulación lógica: el documento pasa a `CANCELLED` con su motivo y la fecha, y nunca se borra.
+
+        - Solo se puede anular un documento `VALID`, `EXPIRING_SOON` o `EXPIRED`. Aplica también a PROPERTY_CARD.
+        - Un documento anulado libera su `document_number`: se puede registrar de nuevo, por ejemplo con el propietario correcto.
+        - La anulación **no publica ningún evento**: si el documento estaba vencido, Vehículos o Conductores mantienen el bloqueo (riesgo abierto en el DAS, sección 11).
+      operationId: cancelDocument
+      parameters:
+      - description: Identificador del documento (UUID).
+        example: 019a2f4e-8b1c-7d2a-9e3f-1a2b3c4d5e6f
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/CorrelationId"
+      requestBody:
+        content:
+          application/json:
+            examples:
+              motivo:
+                description: motivo
+                value:
+                  reason: Se registró con la placa de otro vehículo
+            schema:
+              $ref: "#/components/schemas/CancelDocumentRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              examples:
+                anulado:
+                  description: anulado
+                  value:
+                    document_id: 019a2f4e-8b1c-7d2a-9e3f-1a2b3c4d5e6f
+                    document_type: SOAT
+                    owner_type: VEHICLE
+                    owner_id: 01960000-0000-7000-8000-000000000001
+                    document_number: AT-1300-0045-2026
+                    issuing_entity: Seguros Demo S.A.
+                    issue_date: 2026-10-01
+                    expiration_date: 2027-09-30
+                    license_category: null
+                    status: CANCELLED
+                    days_remaining: null
+                    previous_document_id: null
+                    cancellation_reason: Se registró con la placa de otro vehículo
+                    cancelled_at: 2026-12-06T11:10:00-05:00
+                    created_at: 2026-12-06T10:22:38.127143-05:00
+                    updated_at: 2026-12-06T11:10:00-05:00
+              schema:
+                $ref: "#/components/schemas/DocumentResponse"
+          description: Documento anulado.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "400":
+          content:
+            application/problem+json:
+              examples:
+                id_invalido:
+                  description: id_invalido
+                  value:
+                    title: Parámetro inválido
+                    status: 400
+                    detail: El identificador debe ser un UUID válido
+                    instance: /documents/abc
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "El id no es un UUID, o el JSON está mal formado."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "404":
+          content:
+            application/problem+json:
+              examples:
+                no_existe:
+                  description: no_existe
+                  value:
+                    title: Recurso no encontrado
+                    status: 404
+                    detail: Documento no encontrado
+                    instance: /documents/01960000-0000-7000-8000-0000000000ff
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: El documento no existe.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "409":
+          content:
+            application/problem+json:
+              examples:
+                estado_final:
+                  description: estado_final
+                  value:
+                    title: Conflicto
+                    status: 409
+                    detail: El documento no se puede modificar en su estado actual
+                    instance: /documents/019a2f4e-8b1c-7d2a-9e3f-1a2b3c4d5e6f
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: El documento ya está `CANCELLED` o `REPLACED`.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "422":
+          content:
+            application/problem+json:
+              examples:
+                motivo_invalido:
+                  description: motivo_invalido
+                  value:
+                    title: Datos inválidos
+                    status: 422
+                    detail: El motivo de anulación es obligatorio y debe tener entre
+                      10 y 200 caracteres
+                    instance: /documents/019a2f4e-8b1c-7d2a-9e3f-1a2b3c4d5e6f/cancellation
+                    type: about:blank
+                    detalles:
+                    - campo: reason
+                      mensaje: Debe tener entre 10 y 200 caracteres
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: El motivo falta o no tiene entre 10 y 200 caracteres.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "500":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: Error interno
+                    status: 500
+                    detail: Ocurrió un error inesperado. Use el X-Correlation-Id para
+                      rastrearlo.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: Error inesperado. Use el X-Correlation-Id para rastrearlo en
+            los logs.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "503":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: Servicio no disponible
+                    status: 503
+                    detail: El servicio no puede atender la solicitud en este momento.
+                      Intente de nuevo más tarde.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: La base de datos no está disponible. Responde en menos de 2
+            segundos.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+      summary: Anular un documento
+      tags:
+      - Documentos
+  /documents/{id}/renewals:
+    post:
+      description: |-
+        Reemplaza un documento por uno nuevo y conserva el anterior como historial (HU-DOC-05). `{id}` es el documento que se reemplaza.
+
+        En una sola transacción se crea el documento nuevo (enlazado en `previous_document_id`), el anterior pasa a `REPLACED` y se guarda `document_renewed_event`. De dos renovaciones simultáneas del mismo documento solo una tiene éxito.
+
+        - Se puede renovar un documento `VALID`, `EXPIRING_SOON` o `EXPIRED`.
+        - **No aplica a PROPERTY_CARD**: no vence.
+        - El tipo y el propietario se heredan del documento anterior; si se envían, se ignoran.
+        - La nueva `expiration_date` debe ser posterior a la del documento anterior y futura.
+      operationId: renewDocument
+      parameters:
+      - description: Documento que se reemplaza (UUID).
+        example: 019a2f4e-8b1c-7d2a-9e3f-1a2b3c4d5e6f
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/CorrelationId"
+      requestBody:
+        content:
+          application/json:
+            examples:
+              "1_vehiculo":
+                description: 1_vehiculo
+                summary: Renovar un SOAT o una tecnomecánica
+                value:
+                  document_number: AT-1300-0099-2027
+                  issuing_entity: Seguros Demo S.A.
+                  issue_date: 2026-10-25
+                  expiration_date: 2028-09-24
+              "2_licencia":
+                description: 2_licencia
+                summary: "Renovar una licencia, con su categoría"
+                value:
+                  document_number: LIC-1020304099
+                  issuing_entity: Secretaría de Movilidad de Cali
+                  issue_date: 2026-10-25
+                  expiration_date: 2036-10-24
+                  license_category: C1
+            schema:
+              $ref: "#/components/schemas/RenewDocumentRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              examples:
+                renovado:
+                  description: renovado
+                  value:
+                    document_id: 019a3b10-2c4d-7e5f-8a6b-7c8d9e0f1a2b
+                    document_type: SOAT
+                    owner_type: VEHICLE
+                    owner_id: 01960000-0000-7000-8000-000000000001
+                    document_number: AT-1300-0099-2027
+                    issuing_entity: Seguros Demo S.A.
+                    issue_date: 2026-10-25
+                    expiration_date: 2028-09-24
+                    license_category: null
+                    status: VALID
+                    days_remaining: 658
+                    previous_document_id: 019a2f4e-8b1c-7d2a-9e3f-1a2b3c4d5e6f
+                    cancellation_reason: null
+                    cancelled_at: null
+                    created_at: 2026-12-06T12:00:00.000000-05:00
+                    updated_at: 2026-12-06T12:00:00.000000-05:00
+              schema:
+                $ref: "#/components/schemas/DocumentResponse"
+          description: "Renovación registrada: devuelve el documento nuevo."
+          headers:
+            Location:
+              description: Ruta del documento nuevo.
+              schema:
+                type: string
+                example: /documents/019a3b10-2c4d-7e5f-8a6b-7c8d9e0f1a2b
+              style: simple
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "400":
+          content:
+            application/problem+json:
+              examples:
+                id_invalido:
+                  description: id_invalido
+                  value:
+                    title: Parámetro inválido
+                    status: 400
+                    detail: El identificador debe ser un UUID válido
+                    instance: /documents/abc
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "El id no es un UUID, o el JSON está mal formado."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "404":
+          content:
+            application/problem+json:
+              examples:
+                no_existe:
+                  description: no_existe
+                  value:
+                    title: Recurso no encontrado
+                    status: 404
+                    detail: Documento no encontrado
+                    instance: /documents/01960000-0000-7000-8000-0000000000ff
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: El documento que se renueva no existe.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "409":
+          content:
+            application/problem+json:
+              examples:
+                estado_no_renovable:
+                  description: estado_no_renovable
+                  value:
+                    title: Conflicto
+                    status: 409
+                    detail: "Solo se pueden renovar documentos vigentes, por vencer\
+                      \ o vencidos"
+                    instance: /documents/019a2f4e-8b1c-7d2a-9e3f-1a2b3c4d5e6f/renewals
+                numero_repetido:
+                  description: numero_repetido
+                  value:
+                    title: Conflicto
+                    status: 409
+                    detail: Ya existe un documento con ese tipo y número
+                    instance: /documents/019a2f4e-8b1c-7d2a-9e3f-1a2b3c4d5e6f/renewals
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "El número ya existe para ese tipo en un documento no anulado\
+            \ (incluye el reintento de una renovación ya hecha), o el documento está\
+            \ `REPLACED` o `CANCELLED`."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "422":
+          content:
+            application/problem+json:
+              examples:
+                numero_invalido:
+                  description: numero_invalido
+                  value:
+                    title: Datos inválidos
+                    status: 422
+                    detail: La solicitud tiene campos que no cumplen las validaciones.
+                    instance: /documents/019a2f4e-8b1c-7d2a-9e3f-1a2b3c4d5e6f/renewals
+                    detalles:
+                    - campo: document_number
+                      mensaje: "Debe tener entre 5 y 30 caracteres: letras, dígitos\
+                        \ o guiones"
+                tarjeta_no_se_renueva:
+                  description: tarjeta_no_se_renueva
+                  value:
+                    title: Regla de negocio no cumplida
+                    status: 422
+                    detail: La tarjeta de propiedad no se renueva
+                    instance: /documents/019a2f4e-9a2b-7c3d-8e4f-2b3c4d5e6f70/renewals
+                vencimiento_no_futuro:
+                  description: vencimiento_no_futuro
+                  value:
+                    title: Regla de negocio no cumplida
+                    status: 422
+                    detail: La nueva fecha de vencimiento debe ser futura
+                    instance: /documents/019a2f4e-bc4d-7e5f-a061-4d5e6f708192/renewals
+                vencimiento_no_posterior:
+                  description: vencimiento_no_posterior
+                  value:
+                    title: Regla de negocio no cumplida
+                    status: 422
+                    detail: La nueva fecha de vencimiento debe ser posterior a la
+                      del documento anterior
+                    instance: /documents/019a2f4e-8b1c-7d2a-9e3f-1a2b3c4d5e6f/renewals
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "La tarjeta de propiedad no se renueva, las fechas no cumplen\
+            \ las reglas, o un campo falta o tiene un formato inválido (con `detalles`)."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "500":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: Error interno
+                    status: 500
+                    detail: Ocurrió un error inesperado. Use el X-Correlation-Id para
+                      rastrearlo.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: Error inesperado. Use el X-Correlation-Id para rastrearlo en
+            los logs.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "503":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: Servicio no disponible
+                    status: 503
+                    detail: El servicio no puede atender la solicitud en este momento.
+                      Intente de nuevo más tarde.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: La base de datos no está disponible. Responde en menos de 2
+            segundos.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+      summary: Renovar un documento
+      tags:
+      - Documentos
+  /health:
+    get:
+      description: "Indica si el servicio puede atender peticiones: `UP` cuando la\
+        \ base de datos responde y `DOWN` cuando no. Con la base caída responde 503\
+        \ en menos de 2 segundos, en lugar de quedarse colgado (HU-DOC-11). No incluye\
+        \ detalles internos."
+      operationId: getHealth
+      parameters:
+      - $ref: "#/components/parameters/CorrelationId"
+      - $ref: "#/components/parameters/CorrelationId"
+      responses:
+        "200":
+          content:
+            application/vnd.spring-boot.actuator.v3+json:
+              examples:
+                default:
+                  value:
+                    status: UP
+              schema:
+                type: object
+                description: Estado del servicio según su base de datos.
+                properties:
+                  status:
+                    type: string
+                    description: Estado del servicio.
+                    enum:
+                    - UP
+                    - DOWN
+          description: El servicio está disponible.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "500":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: Error interno
+                    status: 500
+                    detail: Ocurrió un error inesperado. Use el X-Correlation-Id para
+                      rastrearlo.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: Error inesperado. Use el X-Correlation-Id para rastrearlo en
+            los logs.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "503":
+          content:
+            application/vnd.spring-boot.actuator.v3+json:
+              examples:
+                default:
+                  value:
+                    status: DOWN
+              schema:
+                type: object
+                description: Estado del servicio según su base de datos.
+                properties:
+                  status:
+                    type: string
+                    description: Estado del servicio.
+                    enum:
+                    - UP
+                    - DOWN
+          description: La base de datos no está disponible.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+      summary: Estado del servicio
+      tags:
+      - Operación
+components:
+  headers:
+    CorrelationId:
+      description: Identificador de correlación de la operación (UUID).
+      schema:
+        type: string
+        format: uuid
+        example: 6f1c2b7e-3d4a-4b5c-9d6e-7f8a9b0c1d2e
+  parameters:
+    CorrelationId:
+      description: "Identificador de correlación (UUID) para rastrear la operació\
+        n en los logs. Si no se envía o no es un UUID válido, el servicio genera uno.\
+        \ Toda respuesta lo devuelve."
+      in: header
+      name: X-Correlation-Id
+      required: false
+      schema:
+        type: string
+        format: uuid
+  schemas:
+    CancelDocumentRequest:
+      description: Motivo por el que se anula el documento.
+      properties:
+        reason:
+          type: string
+          description: "Motivo de la anulación, de 10 a 200 caracteres. Queda en la\
+            \ auditoría."
+          example: Se registró con la placa de otro vehículo
+          maxLength: 200
+          minLength: 10
+      required:
+      - reason
+    ComplianceDocumentResponse:
+      description: Un documento activo del propietario.
+      properties:
+        days_remaining:
+          type: integer
+          format: int32
+          description: Días hasta el vencimiento; negativo si ya venció. Vacío si
+            no vence.
+          example: 298
+        document_id:
+          type: string
+          format: uuid
+          description: Identificador del documento.
+          example: 019a2f4e-8b1c-7d2a-9e3f-1a2b3c4d5e6f
+        document_type:
+          type: string
+          description: Tipo de documento.
+          enum:
+          - SOAT
+          - TECHNICAL_INSPECTION
+          - PROPERTY_CARD
+          - DRIVER_LICENSE
+        expiration_date:
+          type: string
+          format: date
+          description: Fecha de vencimiento. Vacía en PROPERTY_CARD.
+          example: 2027-09-30
+        status:
+          type: string
+          description: Estado calculado con la fecha actual.
+          enum:
+          - VALID
+          - EXPIRING_SOON
+          - EXPIRED
+          - REPLACED
+          - CANCELLED
+    ComplianceResponse:
+      description: "Si un vehículo o un conductor cumple con su documentación obligatoria,\
+        \ y qué le falta."
+      properties:
+        compliant:
+          type: boolean
+          description: "true si tiene toda su documentación obligatoria vigente: un\
+            \ vehículo, SOAT y TECHNICAL_INSPECTION en VALID o EXPIRING_SOON y PROPERTY_CARD\
+            \ en VALID; un conductor, su DRIVER_LICENSE en VALID o EXPIRING_SOON."
+        documents:
+          type: array
+          description: Documentos activos del propietario.
+          items:
+            $ref: "#/components/schemas/ComplianceDocumentResponse"
+        evaluated_on:
+          type: string
+          format: date
+          description: Fecha de negocio (America/Bogota) con la que se evaluó.
+          example: 2026-12-06
+        missing_documents:
+          type: array
+          description: "Tipos obligatorios sin un documento vigente, ya sea porque\
+            \ no se registraron o porque están vencidos."
+          items:
+            type: string
+            description: "Tipos obligatorios sin un documento vigente, ya sea porque\
+              \ no se registraron o porque están vencidos."
+            enum:
+            - SOAT
+            - TECHNICAL_INSPECTION
+            - PROPERTY_CARD
+            - DRIVER_LICENSE
+        owner_id:
+          type: string
+          format: uuid
+          description: Propietario consultado.
+          example: 01960000-0000-7000-8000-000000000001
+        owner_type:
+          type: string
+          description: Tipo de propietario consultado.
+          enum:
+          - VEHICLE
+          - DRIVER
+    CorrectDocumentRequest:
+      description: "Actualización parcial: envíe solo los campos que quiere corregir\
+        \ (al menos uno). Un campo ausente no se modifica."
+      properties:
+        document_number:
+          type: string
+          description: "Número del documento: de 5 a 30 caracteres entre letras, dí\
+            gitos o guiones. Debe ser único por tipo entre los documentos no anulados."
+          example: AT-1300-0046-2026
+          pattern: "^[A-Za-z0-9-]{5,30}$"
+        expiration_date:
+          type: string
+          format: date
+          description: "Fecha de vencimiento (YYYY-MM-DD), posterior a issue_date.\
+            \ No se admite en PROPERTY_CARD, que no vence. Corregir un documento vencido\
+            \ a una fecha futura lo deja vigente."
+          example: 2027-10-15
+        issue_date:
+          type: string
+          format: date
+          description: Fecha de inicio de vigencia (YYYY-MM-DD). No puede ser posterior
+            a la fecha actual.
+          example: 2026-10-01
+        issuing_entity:
+          type: string
+          description: "Entidad que expidió el documento: de 3 a 100 caracteres."
+          example: Seguros Demo S.A.S.
+          maxLength: 100
+          minLength: 3
+        license_category:
+          type: string
+          description: "Categoría de la licencia: una sola, una letra mayúscula y\
+            \ un dígito opcional. Solo aplica a DRIVER_LICENSE."
+          example: C1
+          pattern: "^[A-Z][0-9]?$"
+    DocumentPage:
+      description: Página de documentos con sus datos de paginación.
+      properties:
+        content:
+          type: array
+          description: Documentos de la página; vacío si no hay resultados.
+          items:
+            $ref: "#/components/schemas/DocumentResponse"
+        page:
+          type: integer
+          format: int32
+          description: "Número de página, desde 0."
+          example: 0
+        size:
+          type: integer
+          format: int32
+          description: Elementos por página (1 a 100).
+          example: 20
+        total_elements:
+          type: integer
+          format: int64
+          description: "Total de resultados, sumando todas las páginas."
+          example: 1
+        total_pages:
+          type: integer
+          format: int32
+          description: Total de páginas.
+          example: 1
+    DocumentResponse:
+      description: "Un documento con su estado y sus días restantes calculados con\
+        \ la fecha actual (America/Bogota), no con la última vez que se guardó."
+      properties:
+        cancellation_reason:
+          type: string
+          description: Motivo de la anulación. Solo en documentos CANCELLED.
+          example: Se registró con la placa de otro vehículo
+        cancelled_at:
+          type: string
+          format: date-time
+          description: "Momento de la anulación (ISO 8601, -05:00). Solo en documentos\
+            \ CANCELLED."
+          example: 2026-12-06T11:10:00-05:00
+        created_at:
+          type: string
+          format: date-time
+          description: "Momento de creación (ISO 8601, -05:00)."
+          example: 2026-12-06T10:22:38.127143-05:00
+        days_remaining:
+          type: integer
+          format: int32
+          description: Días hasta el vencimiento; negativo si ya venció. Vacío si
+            el documento no vence (PROPERTY_CARD) o está REPLACED o CANCELLED.
+          example: 298
+        document_id:
+          type: string
+          format: uuid
+          description: Identificador del documento (UUID versión 7).
+          example: 019a2f4e-8b1c-7d2a-9e3f-1a2b3c4d5e6f
+        document_number:
+          type: string
+          description: "Número del documento, completo."
+          example: AT-1300-0045-2026
+        document_type:
+          type: string
+          description: Tipo de documento.
+          enum:
+          - SOAT
+          - TECHNICAL_INSPECTION
+          - PROPERTY_CARD
+          - DRIVER_LICENSE
+        expiration_date:
+          type: string
+          format: date
+          description: "Fecha de vencimiento. Vacía en PROPERTY_CARD, que no vence."
+          example: 2027-09-30
+        issue_date:
+          type: string
+          format: date
+          description: Fecha de inicio de vigencia.
+          example: 2026-10-01
+        issuing_entity:
+          type: string
+          description: Entidad que expidió el documento.
+          example: Seguros Demo S.A.
+        license_category:
+          type: string
+          description: Categoría de la licencia. Solo en DRIVER_LICENSE.
+          example: C1
+        owner_id:
+          type: string
+          format: uuid
+          description: Vehículo o conductor al que pertenece.
+          example: 01960000-0000-7000-8000-000000000001
+        owner_type:
+          type: string
+          description: Tipo de propietario.
+          enum:
+          - VEHICLE
+          - DRIVER
+        previous_document_id:
+          type: string
+          format: uuid
+          description: "Documento al que reemplaza, si es una renovación."
+          example: 019a2f4e-8b1c-7d2a-9e3f-1a2b3c4d5e6f
+        status:
+          type: string
+          description: "Estado calculado con la fecha actual. VALID, EXPIRING_SOON\
+            \ y EXPIRED dependen de las fechas; REPLACED y CANCELLED son finales."
+          enum:
+          - VALID
+          - EXPIRING_SOON
+          - EXPIRED
+          - REPLACED
+          - CANCELLED
+        updated_at:
+          type: string
+          format: date-time
+          description: "Momento de la última modificación (ISO 8601, -05:00)."
+          example: 2026-12-06T10:22:38.127143-05:00
+    EligibleOwnerResponse:
+      description: Un propietario con toda su documentación obligatoria vigente.
+      properties:
+        documents:
+          type: array
+          description: Documentos que respaldan que cumple.
+          items:
+            $ref: "#/components/schemas/ValidDocumentResponse"
+        full_name:
+          type: string
+          description: Nombre del conductor. Vacío si es un vehículo.
+        license_plate:
+          type: string
+          description: Placa del vehículo. Vacía si es un conductor.
+          example: ABC123
+        owner_id:
+          type: string
+          format: uuid
+          description: Vehículo o conductor.
+          example: 01960000-0000-7000-8000-000000000001
+    ExpiringDocumentResponse:
+      description: Un documento próximo a vencer.
+      properties:
+        days_remaining:
+          type: integer
+          format: int32
+          description: "Días hasta el vencimiento, de 0 en adelante."
+          example: 14
+        document_id:
+          type: string
+          format: uuid
+          description: Identificador del documento.
+          example: 019a2f4e-8b1c-7d2a-9e3f-1a2b3c4d5e6f
+        document_number:
+          type: string
+          description: Número del documento.
+          example: RTM-554433
+        document_type:
+          type: string
+          description: "Tipo de documento. Nunca PROPERTY_CARD: no vence."
+          enum:
+          - SOAT
+          - TECHNICAL_INSPECTION
+          - PROPERTY_CARD
+          - DRIVER_LICENSE
+        expiration_date:
+          type: string
+          format: date
+          description: Fecha de vencimiento.
+          example: 2026-12-20
+        full_name:
+          type: string
+          description: "Nombre del conductor, de la réplica local. Vacío si el propietario\
+            \ es un vehículo."
+          example: Conductor Demo Activo
+        license_plate:
+          type: string
+          description: "Placa del vehículo, de la réplica local. Vacía si el propietario\
+            \ es un conductor."
+          example: ABC123
+        owner_id:
+          type: string
+          format: uuid
+          description: Vehículo o conductor al que pertenece.
+          example: 01960000-0000-7000-8000-000000000001
+        owner_type:
+          type: string
+          description: Tipo de propietario.
+          enum:
+          - VEHICLE
+          - DRIVER
+        status:
+          type: string
+          description: Estado calculado con la fecha actual.
+          enum:
+          - VALID
+          - EXPIRING_SOON
+          - EXPIRED
+          - REPLACED
+          - CANCELLED
+    ExpiringSoonResponse:
+      description: "Documentos que vencen dentro del horizonte pedido, con la placa\
+        \ o el nombre del propietario, y los datos de paginación."
+      properties:
+        content:
+          type: array
+          description: "Documentos de la página, del que vence primero al que vence\
+            \ después; vacío si no hay resultados."
+          items:
+            $ref: "#/components/schemas/ExpiringDocumentResponse"
+        evaluated_on:
+          type: string
+          format: date
+          description: Fecha de negocio (America/Bogota) con la que se evaluó.
+          example: 2026-12-06
+        horizon_days:
+          type: integer
+          format: int32
+          description: "Horizonte aplicado, en días."
+          example: 30
+        page:
+          type: integer
+          format: int32
+          description: "Número de página, desde 0."
+          example: 0
+        size:
+          type: integer
+          format: int32
+          description: Elementos por página (1 a 100).
+          example: 20
+        total_elements:
+          type: integer
+          format: int64
+          description: "Total de resultados, sumando todas las páginas."
+          example: 2
+        total_pages:
+          type: integer
+          format: int32
+          description: Total de páginas.
+          example: 1
+    FieldError:
+      description: Campo que no cumplió la validación.
+      properties:
+        campo:
+          type: string
+          description: Campo del contrato (snake_case).
+          example: issue_date
+        mensaje:
+          type: string
+          description: Regla incumplida.
+          example: Es obligatoria
+    ProblemDetails:
+      description: "Error en formato Problem Details (RFC 9457). Los mensajes van\
+        \ en español; en las validaciones de campos, «detalles» indica qué campo falló\
+        \ y por qué. Toda respuesta de error lleva X-Correlation-Id."
+      properties:
+        detail:
+          type: string
+          description: Explicación del error en este caso.
+          example: La solicitud tiene campos que no cumplen las validaciones.
+        detalles:
+          type: array
+          description: Detalle por campo. Solo viene en errores de validación (422).
+          items:
+            $ref: "#/components/schemas/FieldError"
+        instance:
+          type: string
+          description: Ruta de la petición que falló.
+          example: /documents
+        status:
+          type: integer
+          format: int32
+          description: Código de estado HTTP.
+          example: 422
+        title:
+          type: string
+          description: Resumen corto del error.
+          example: Datos inválidos
+        type:
+          type: string
+          description: Tipo del problema. Siempre «about:blank»; algunas respuestas
+            lo omiten.
+          example: about:blank
+    RegisterDocumentRequest:
+      description: "Datos del documento que se registra. Las reglas dependen del tipo:\
+        \ SOAT, TECHNICAL_INSPECTION y DRIVER_LICENSE exigen expiration_date; PROPERTY_CARD\
+        \ no vence y no la admite; DRIVER_LICENSE exige license_category y los demá\
+        s tipos no la admiten."
+      properties:
+        document_number:
+          type: string
+          description: "Número del documento. Es único por tipo entre los documentos\
+            \ no anulados: uno CANCELLED libera su número. En las licencias es un\
+            \ dato personal: se enmascara en los logs y nunca viaja en los eventos."
+          example: AT-1300-0045-2026
+          maxLength: 50
+          minLength: 0
+        document_type:
+          type: string
+          description: Tipo de documento.
+          enum:
+          - SOAT
+          - TECHNICAL_INSPECTION
+          - PROPERTY_CARD
+          - DRIVER_LICENSE
+          minLength: 1
+          pattern: SOAT|TECHNICAL_INSPECTION|PROPERTY_CARD|DRIVER_LICENSE
+        expiration_date:
+          type: string
+          format: date
+          description: "Fecha de vencimiento (YYYY-MM-DD), posterior a issue_date.\
+            \ Obligatoria en SOAT, TECHNICAL_INSPECTION y DRIVER_LICENSE; debe omitirse\
+            \ en PROPERTY_CARD, que no vence."
+          example: 2027-09-30
+        issue_date:
+          type: string
+          format: date
+          description: Fecha de inicio de vigencia (YYYY-MM-DD).
+          example: 2026-10-01
+        issuing_entity:
+          type: string
+          description: Entidad que expidió el documento.
+          example: Seguros Demo S.A.
+          maxLength: 150
+          minLength: 0
+        license_category:
+          type: string
+          description: "Categoría de la licencia: una sola, una letra mayúscula y\
+            \ un dígito opcional. Obligatoria en DRIVER_LICENSE; debe omitirse en\
+            \ los documentos de vehículo."
+          example: C1
+          maxLength: 5
+          minLength: 0
+          pattern: "^[A-Z][0-9]?$"
+        owner_id:
+          type: string
+          format: uuid
+          description: Identificador del vehículo o del conductor. Debe existir y
+            estar activo en la réplica local (se alimenta con los eventos de Vehículos
+            y Conductores).
+          example: 01960000-0000-7000-8000-000000000001
+        owner_type:
+          type: string
+          description: "Tipo de propietario. Debe corresponder al tipo de documento:\
+            \ VEHICLE para SOAT, TECHNICAL_INSPECTION y PROPERTY_CARD; DRIVER para\
+            \ DRIVER_LICENSE."
+          enum:
+          - VEHICLE
+          - DRIVER
+          minLength: 1
+          pattern: VEHICLE|DRIVER
+      required:
+      - document_number
+      - document_type
+      - issue_date
+      - issuing_entity
+      - owner_id
+      - owner_type
+    RenewDocumentRequest:
+      description: "Datos del documento nuevo que reemplaza al anterior. El tipo y\
+        \ el propietario se heredan del documento que se renueva: si se envían, se\
+        \ ignoran sin error."
+      properties:
+        document_number:
+          type: string
+          description: Número del documento nuevo. Es único por tipo entre los documentos
+            no anulados.
+          example: AT-1300-0099-2027
+          minLength: 1
+          pattern: "^[A-Za-z0-9-]{5,30}$"
+        expiration_date:
+          type: string
+          format: date
+          description: "Fecha de vencimiento del documento nuevo (YYYY-MM-DD): posterior\
+            \ a issue_date, a la del documento anterior y a la fecha actual."
+          example: 2028-09-24
+        issue_date:
+          type: string
+          format: date
+          description: Fecha de inicio de vigencia del documento nuevo (YYYY-MM-DD).
+            No puede ser posterior a la fecha actual.
+          example: 2026-10-25
+        issuing_entity:
+          type: string
+          description: Entidad que expidió el documento nuevo.
+          example: Seguros Demo S.A.
+          maxLength: 100
+          minLength: 3
+        license_category:
+          type: string
+          description: "Categoría de la licencia: una sola, una letra mayúscula y\
+            \ un dígito opcional. Obligatoria al renovar una DRIVER_LICENSE; debe\
+            \ omitirse en los documentos de vehículo."
+          example: C1
+          maxLength: 5
+          minLength: 0
+          pattern: "^[A-Z][0-9]?$"
+      required:
+      - document_number
+      - expiration_date
+      - issue_date
+      - issuing_entity
+    ValidDocumentResponse:
+      description: Un documento obligatorio vigente del propietario.
+      properties:
+        document_type:
+          type: string
+          description: Tipo de documento.
+          enum:
+          - SOAT
+          - TECHNICAL_INSPECTION
+          - PROPERTY_CARD
+          - DRIVER_LICENSE
+        expiration_date:
+          type: string
+          format: date
+          description: "Fecha de vencimiento. Vacía en PROPERTY_CARD, que no vence."
+          example: 2027-09-30
+    ValidityCheckResponse:
+      description: "Propietarios cuya documentación obligatoria está vigente hasta\
+        \ la fecha pedida, y los datos de paginación. Los que no cumplen no aparecen."
+      properties:
+        data:
+          type: array
+          description: Propietarios aptos de la página; vacío si ninguno cumple.
+          items:
+            $ref: "#/components/schemas/EligibleOwnerResponse"
+        page:
+          type: integer
+          format: int32
+          description: "Número de página, desde 0."
+          example: 0
+        size:
+          type: integer
+          format: int32
+          description: Elementos por página (1 a 100).
+          example: 20
+        total_elements:
+          type: integer
+          format: int64
+          description: "Total de propietarios aptos, sumando todas las páginas."
+          example: 1
+        total_pages:
+          type: integer
+          format: int32
+          description: Total de páginas.
+          example: 1
