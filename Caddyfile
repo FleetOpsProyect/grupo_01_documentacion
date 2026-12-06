@@ -1,0 +1,16 @@
+# Proxy inverso del servicio (solo en la EC2, perfil «edge» de docker-compose.yml).
+# Termina HTTPS con un certificado de Let's Encrypt que Caddy pide y renueva solo para {$DOMAIN}
+# (por ejemplo, un subdominio de DuckDNS apuntando a la Elastic IP). El API Gateway llama a https://{$DOMAIN}.
+{$DOMAIN} {
+	# Solo se atiende lo que trae el secreto que el API Gateway inyecta (overwrite:header.x-origin-secret).
+	# Lo que llegue directo a la IP, sin pasar por el gateway, recibe 403
+	@sinSecreto not header x-origin-secret {$ORIGIN_SECRET}
+	respond @sinSecreto 403
+
+	# Swagger UI y el contrato OpenAPI no se ofrecen a internet, aunque OPENAPI_ENABLED=true
+	@docs path /swagger-ui* /v3/api-docs*
+	respond @docs 404
+
+	# La aplicación solo es alcanzable por la red interna de Docker (documents-net)
+	reverse_proxy documents-service:{$SERVER_PORT}
+}

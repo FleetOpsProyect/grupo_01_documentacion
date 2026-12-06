@@ -88,8 +88,10 @@ services:
     # host.docker.internal apunta a la máquina anfitriona también en Linux (en Docker Desktop ya existe)
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    # Por defecto solo en 127.0.0.1: el deploy y el healthcheck usan localhost. En la EC2 el tráfico externo entra
+    # por Caddy (perfil «edge»), no por este puerto. Use SERVICE_BIND_ADDRESS=0.0.0.0 solo si no usa Caddy
     ports:
-      - "${SERVICE_HOST_PORT}:${SERVER_PORT}"
+      - "${SERVICE_BIND_ADDRESS:-127.0.0.1}:${SERVICE_HOST_PORT}:${SERVER_PORT}"
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:$${SERVER_PORT}/health || exit 1"]
       interval: 10s
@@ -100,8 +102,44 @@ services:
       - documents-net
     restart: unless-stopped
 
+  # Proxy inverso con HTTPS automático para la EC2. Solo arranca con el perfil «edge»
+  # (COMPOSE_PROFILES=edge en el .env de la EC2); en local no se levanta
+  caddy:
+    image: caddy:2
+    profiles: ["edge"]
+    depends_on:
+      documents-service:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN:-}
+      ORIGIN_SECRET: ${ORIGIN_SECRET:-}
+      SERVER_PORT: ${SERVER_PORT}
+    # Falla con un mensaje claro si falta el dominio o el secreto, en vez de arrancar sin protección
+    command:
+      - sh
+      - -c
+      - |
+        if [ -z "$$DOMAIN" ] || [ -z "$$ORIGIN_SECRET" ]; then
+          echo "Defina DOMAIN y ORIGIN_SECRET en el .env para usar el perfil edge" >&2
+          exit 1
+        fi
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Certificados y claves: si se pierde el volumen, Let's Encrypt limita cuántas veces se reemite
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - documents-net
+    restart: unless-stopped
+
 volumes:
   documents-db-data:
+  caddy-data:
+  caddy-config:
 
 networks:
   documents-net:
