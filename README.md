@@ -124,6 +124,29 @@ psql -h localhost -p 5434 -U documents_app -d fleetops_documents
 
 > Si ya tenía un `.env` creado antes de este cambio, agréguele la línea `DB_HOST_PORT=5434`. Sin ella, `docker compose up` falla al no poder resolver el puerto.
 
+### Documentación de la API (Swagger)
+
+Con el servicio arriba, la documentación viva queda publicada en el mismo puerto de la API (`APP_PORT`, 8081 por defecto):
+
+| Qué | URL |
+| :-- | :-- |
+| Swagger UI (probar los endpoints) | `http://localhost:8081/swagger-ui.html` |
+| Contrato OpenAPI 3.1 (JSON) | `http://localhost:8081/v3/api-docs` |
+| Contrato OpenAPI 3.1 (YAML) | `http://localhost:8081/v3/api-docs.yaml` |
+| Contrato exportado al repositorio | [`docs/openapi.yaml`](docs/openapi.yaml) |
+
+- **Cubre los 10 endpoints**, incluido `GET /health`, con ejemplos de petición y de respuesta para cada caso. Los ejemplos de error son los mensajes reales del servicio.
+- **Probar con datos de ejemplo:** los ejemplos de petición usan los vehículos y conductores de `database/` (`01960000-0000-7000-8000-000000000001` en adelante), así que «Try it out» funciona sin preparar nada. Cambie el `document_number` entre intentos: repetirlo da 409, que también está documentado.
+- **Compartirla:** para quien no tenga el servicio corriendo, entregue `docs/openapi.yaml` (se abre en <https://editor.swagger.io> o se importa en Postman o Insomnia). Es el mismo archivo que se publica en el repositorio de contratos del DAS (sec. 5).
+- **Mantenerla al día:** `OpenApiContractTest` falla si cambia un endpoint, un DTO o un ejemplo y `docs/openapi.yaml` no se regeneró. Para actualizarlo tras un cambio intencional:
+
+  ```powershell
+  $env:OPENAPI_UPDATE='true'; ./gradlew test --tests '*OpenApiContractTest'
+  ```
+
+  (en bash: `OPENAPI_UPDATE=true ./gradlew test --tests '*OpenApiContractTest'`). Revise el `git diff` de `docs/openapi.yaml` antes de confirmar.
+- **Seguridad:** la API todavía no tiene autenticación, así que en un ambiente accesible por otras personas cualquiera podría crear, anular o corregir documentos desde «Try it out». En esos ambientes ponga `OPENAPI_ENABLED=false` en `.env`: se apagan la interfaz y el contrato, y `/swagger-ui.html` y `/v3/api-docs` responden 404.
+
 ## 3. Ejecutar sin Docker
 
 Se necesita un PostgreSQL 18 o superior con el esquema creado. Por ejemplo, uno temporal con los mismos scripts:

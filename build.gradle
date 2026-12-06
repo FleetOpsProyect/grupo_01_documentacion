@@ -43,6 +43,11 @@ dependencies {
 		exclude group: 'software.amazon.awssdk', module: 'netty-nio-client'
 	}
 
+	// Documentación viva de la API: genera el contrato OpenAPI desde el código y sirve Swagger UI (HU-DOC-11).
+	// La línea 3.x es la de Spring Boot 4. Se fija la 3.1.1, compilada contra Spring Boot 4.1.0, la más reciente que no
+	// supera la 4.1.1 del proyecto; la 3.2.0 usa 4.1.2 y la 3.2.1 usa 4.2.0. No hay BOM que la administre
+	implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.1.1'
+
 	testImplementation 'org.springframework.boot:spring-boot-starter-data-jpa-test'
 	testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
 	// Prueba de integración contra PostgreSQL real con los scripts de database/ (DAS sec. 10)
@@ -67,6 +72,11 @@ tasks.withType(JavaCompile).configureEach {
 
 tasks.named('bootJar') {
 	archiveFileName = 'app.jar'
+}
+
+springBoot {
+	// Genera META-INF/build-info.properties: Swagger UI muestra la versión del build como versión de la API
+	buildInfo()
 }
 
 tasks.named('jar') {

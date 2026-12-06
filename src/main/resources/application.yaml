@@ -70,6 +70,29 @@ management:
         # Permite calcular el p95 y el p99 del tiempo de respuesta en Grafana
         http.server.requests: true
 
+# Documentación viva de la API (OpenAPI 3.1 + Swagger UI). OPENAPI_ENABLED=false la apaga por completo: ni la interfaz
+# ni /v3/api-docs. Se sirve por el puerto de la API, no por el de las métricas
+springdoc:
+  api-docs:
+    enabled: ${OPENAPI_ENABLED:true}
+    path: /v3/api-docs
+  swagger-ui:
+    enabled: ${OPENAPI_ENABLED:true}
+    path: /swagger-ui.html
+    # «Try it out» ya activado, caja de filtro y tiempo de respuesta visibles
+    try-it-out-enabled: true
+    filter: true
+    display-request-duration: true
+    # Operaciones plegadas y esquemas plegados: la lista cabe en una pantalla
+    doc-expansion: none
+    default-models-expand-depth: 0
+  # Los errores se documentan a mano en cada operación, con los mensajes reales; sin esto springdoc agrega respuestas
+  # genéricas deducidas del @RestControllerAdvice, que no coinciden con las del servicio
+  override-with-generic-response: false
+  # Salida estable (claves ordenadas): permite comparar el contrato exportado con el generado
+  writer-with-order-by-keys: true
+  default-produces-media-type: application/json
+
 logging:
   structured:
     # Logs JSON por salida estándar, con correlation_id desde el MDC (DAS sec. 10). El @timestamp de los logs
