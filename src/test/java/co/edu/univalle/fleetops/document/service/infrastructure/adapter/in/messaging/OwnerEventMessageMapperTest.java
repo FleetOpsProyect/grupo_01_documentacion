@@ -36,16 +36,15 @@ class OwnerEventMessageMapperTest {
 	private static final String VEHICLE_DELETED = "vehicle_deleted_event";
 
 	/**
-	 * Cuerpo definitivo del alta de vehículos (Vehículos, 15-11-2026). Su event_type del cuerpo es VEHICLE_CREATED;
-	 * el Message Attribute es vehicle_created_event.
+	 * Mensaje real de la cola de vehículos (pruebas de integración en AWS, 06-12-2026): sobre estándar de FleetOps.
 	 */
 	private static final String VEHICLE_CREATED_BODY = """
-			{"event_id": "9b1d3c2e-7a4f-4e8b-a1c2-3d4e5f6a7b8c", "event_type": "VEHICLE_CREATED",
-			 "timestamp": "2026-11-08T14:43:00Z",
-			 "data": {"vehicle_id": "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", "plate": "ABC-123",
-			          "vehicle_type": "Camion", "brand": "Chevrolet", "model": "NHR", "year": 2022,
-			          "color": "Blanco", "notes": "En perfecto estado operacional", "odometer_km": 45000,
-			          "status": "Activo"}}""";
+			{"data": {"year": 2019, "brand": "Mazda", "color": "Azul", "model": "cx30", "notes": "Todo bien",
+			          "plate": "TTO222", "status": "ACTIVE", "vehicle_id": "14cb46e5-a21a-4f5b-a79b-823647221c0a",
+			          "odometer_km": 19000.0, "vehicle_type": "CAR", "version_number": 0},
+			 "source": "vehicle", "event_id": "3bc11f55-877a-43db-b23b-57b3b4613bad",
+			 "event_type": "vehicle_created_event", "occurred_at": "2026-12-06T11:02:37.703-05:00",
+			 "correlation_id": "39a35a10-1e19-4aed-9054-21d93d8f5414"}""";
 
 	/**
 	 * Cuerpo definitivo de la baja de vehículos (Vehículos, 15-11-2026).
@@ -103,16 +102,17 @@ class OwnerEventMessageMapperTest {
 		// Act
 		OwnerEventMessage message = this.mapper.map(VEHICLE_CREATED, VEHICLE_CREATED_BODY);
 
-		// Assert: el tipo viene del Message Attribute; el instante, de timestamp; source, del slug del productor
+		// Assert: el tipo viene del Message Attribute; el instante, de occurred_at (-05:00, con milisegundos)
 		OwnerReplicaEvent event = message.event();
+		assertThat(event.eventId()).isEqualTo(UUID.fromString("3bc11f55-877a-43db-b23b-57b3b4613bad"));
 		assertThat(event.eventType()).isEqualTo(VEHICLE_CREATED);
 		assertThat(event.source()).isEqualTo("vehicle");
-		assertThat(event.occurredAt()).isEqualTo(Instant.parse("2026-11-08T14:43:00Z"));
+		assertThat(event.occurredAt()).isEqualTo(Instant.parse("2026-12-06T16:02:37.703Z"));
 		assertThat(event.owner()).isEqualTo(
-				new OwnerRef(OwnerType.VEHICLE, UUID.fromString("a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11")));
+				new OwnerRef(OwnerType.VEHICLE, UUID.fromString("14cb46e5-a21a-4f5b-a79b-823647221c0a")));
 		assertThat(event.action()).isEqualTo(OwnerReplicaAction.ACTIVATE);
-		assertThat(event.label()).isEqualTo("ABC-123");
-		assertThat(message.correlationId()).isNull();
+		assertThat(event.label()).isEqualTo("TTO222");
+		assertThat(message.correlationId()).isEqualTo("39a35a10-1e19-4aed-9054-21d93d8f5414");
 	}
 
 	@Test
@@ -133,14 +133,14 @@ class OwnerEventMessageMapperTest {
 	}
 
 	@Test
-	void should_require_the_instant_field_of_each_event() {
-		// El alta de vehículos trae el instante en timestamp; un occurred_at no lo reemplaza
-		String createdWithOccurredAt = VEHICLE_CREATED_BODY.replace("\"timestamp\"", "\"occurred_at\"");
+	void should_read_the_instant_only_from_occurred_at() {
+		// timestamp no es parte del sobre: no reemplaza a occurred_at en ningún evento
+		String createdWithTimestamp = VEHICLE_CREATED_BODY.replace("\"occurred_at\"", "\"timestamp\"");
 		String deletedWithTimestamp = VEHICLE_DELETED_BODY.replace("\"occurred_at\"", "\"timestamp\"");
 
 		assertThatExceptionOfType(InvalidOwnerEventMessageException.class)
-			.isThrownBy(() -> this.mapper.map(VEHICLE_CREATED, createdWithOccurredAt))
-			.withMessage("timestamp es obligatorio");
+			.isThrownBy(() -> this.mapper.map(VEHICLE_CREATED, createdWithTimestamp))
+			.withMessage("occurred_at es obligatorio");
 		assertThatExceptionOfType(InvalidOwnerEventMessageException.class)
 			.isThrownBy(() -> this.mapper.map(VEHICLE_DELETED, deletedWithTimestamp))
 			.withMessage("occurred_at es obligatorio");
@@ -184,8 +184,8 @@ class OwnerEventMessageMapperTest {
 		assertThatExceptionOfType(InvalidOwnerEventMessageException.class)
 			.isThrownBy(() -> this.mapper.map(null, VEHICLE_CREATED_BODY))
 			.withMessage("Message Attribute event_type ausente o no soportado: null")
-			.satisfies(ex -> assertThat(ex.eventId()).isEqualTo("9b1d3c2e-7a4f-4e8b-a1c2-3d4e5f6a7b8c"));
-		// El valor del cuerpo no es un valor válido del Message Attribute
+			.satisfies(ex -> assertThat(ex.eventId()).isEqualTo("3bc11f55-877a-43db-b23b-57b3b4613bad"));
+		// Un valor en mayúsculas no es un valor válido del Message Attribute
 		assertThatExceptionOfType(InvalidOwnerEventMessageException.class)
 			.isThrownBy(() -> this.mapper.map("VEHICLE_CREATED", VEHICLE_CREATED_BODY))
 			.withMessage("Message Attribute event_type ausente o no soportado: VEHICLE_CREATED");
@@ -298,7 +298,7 @@ class OwnerEventMessageMapperTest {
 	@Test
 	void should_reject_a_missing_or_too_long_label() {
 		String withoutName = envelope("driver_activated_event", "driver", "{\"driver_id\": \"" + DRIVER_ID + "\"}");
-		String longPlate = VEHICLE_CREATED_BODY.replace("ABC-123", "ABCDEFGHIJK");
+		String longPlate = VEHICLE_CREATED_BODY.replace("TTO222", "ABCDEFGHIJK");
 		String longName = envelope("driver_activated_event", "driver",
 				"{\"driver_id\": \"" + DRIVER_ID + "\", \"full_name\": \"" + "ñ".repeat(151) + "\"}");
 
