@@ -411,7 +411,7 @@ class OpenApiContractTest {
 					missing.removeAll(used);
 					problems.add(label + " omite campos obligatorios: " + missing);
 				}
-				if (!request && "ProblemDetails".equals(schemaRef.asString().replaceAll(".*/", ""))
+				if (!request && schemaRef.asString().endsWith("/ProblemDetails")
 						&& !used.contains("status")) {
 					problems.add(label + " no trae «status»");
 				}
