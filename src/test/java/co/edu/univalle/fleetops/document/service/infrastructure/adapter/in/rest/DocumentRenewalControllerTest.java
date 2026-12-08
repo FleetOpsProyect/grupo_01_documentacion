@@ -8,11 +8,13 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import co.edu.univalle.fleetops.document.service.infrastructure.config.SecurityConfiguration;
 import co.edu.univalle.fleetops.document.service.application.port.in.CancelDocumentUseCase;
 import co.edu.univalle.fleetops.document.service.application.port.in.ComplianceUseCase;
 import co.edu.univalle.fleetops.document.service.application.port.in.CorrectDocumentUseCase;
@@ -44,6 +46,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * Slice web de {@code POST /documents/{id}/renewals} (HU-DOC-05).
  */
 @WebMvcTest(DocumentController.class)
+@Import(SecurityConfiguration.class)
 @ActiveProfiles("test")
 class DocumentRenewalControllerTest {
 

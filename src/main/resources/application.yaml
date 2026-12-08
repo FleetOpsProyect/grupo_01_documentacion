@@ -38,6 +38,10 @@ spring:
   mvc:
     problemdetails:
       enabled: true
+  autoconfigure:
+    # La API no tiene usuarios propios (valida el JWT de Cognito): sin esto Spring Boot crearía un usuario en memoria
+    # y escribiría una contraseña generada en el log
+    exclude: org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
 
 server:
   port: ${SERVER_PORT}
@@ -101,8 +105,18 @@ logging:
       console: ecs
   level:
     root: ${LOG_LEVEL}
+    # Rechazos de seguridad (WARN), JWKS inaccesible (ERROR) y, con DEBUG, cada autenticación correcta
+    co.edu.univalle.fleetops.document.service.infrastructure.adapter.in.rest.security: ${SECURITY_LOG_LEVEL:INFO}
 
 fleetops:
+  # Seguridad de la API: JWT de Amazon Cognito (pool de la cuenta del API Gateway) y grupo requerido. Activa por
+  # defecto: con SECURITY_ENABLED=true y sin emisor o app client, el servicio no arranca
+  security:
+    enabled: ${SECURITY_ENABLED:true}
+    issuer-uri: ${COGNITO_ISSUER_URI:}
+    token-use: ${COGNITO_TOKEN_USE:id}
+    client-ids: ${COGNITO_CLIENT_IDS:}
+    required-group: ${SECURITY_REQUIRED_GROUP:FLEET_ADMIN}
   documents:
     # Zona horaria de la «fecha actual» de negocio (DAS sec. 5, ADR-DOC-01)
     business-time-zone: ${BUSINESS_TIME_ZONE}

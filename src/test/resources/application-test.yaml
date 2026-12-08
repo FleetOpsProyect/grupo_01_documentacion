@@ -32,6 +32,9 @@ logging:
     root: INFO
 
 fleetops:
+  # Las pruebas de los controllers no envían token; las de seguridad la activan con sus propias propiedades
+  security:
+    enabled: false
   documents:
     business-time-zone: America/Bogota
     alert-threshold-days: 30,15,7,1
