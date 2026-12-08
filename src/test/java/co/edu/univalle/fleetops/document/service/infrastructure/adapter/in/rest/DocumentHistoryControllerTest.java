@@ -7,10 +7,12 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import co.edu.univalle.fleetops.document.service.infrastructure.config.SecurityConfiguration;
 import co.edu.univalle.fleetops.document.service.application.port.in.DocumentView;
 import co.edu.univalle.fleetops.document.service.application.port.in.GetDocumentUseCase;
 import co.edu.univalle.fleetops.document.service.application.port.in.RegisterDocumentUseCase;
@@ -32,6 +34,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(DocumentController.class)
+@Import(SecurityConfiguration.class)
 @ActiveProfiles("test")
 class DocumentHistoryControllerTest {
 

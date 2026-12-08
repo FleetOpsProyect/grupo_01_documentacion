@@ -145,7 +145,7 @@ Con el servicio arriba, la documentación viva queda publicada en el mismo puert
   ```
 
   (en bash: `OPENAPI_UPDATE=true ./gradlew test --tests '*OpenApiContractTest'`). Revise el `git diff` de `docs/openapi.yaml` antes de confirmar.
-- **Seguridad:** la API todavía no tiene autenticación, así que en un ambiente accesible por otras personas cualquiera podría crear, anular o corregir documentos desde «Try it out». En esos ambientes ponga `OPENAPI_ENABLED=false` en `.env`: se apagan la interfaz y el contrato, y `/swagger-ui.html` y `/v3/api-docs` responden 404.
+- **Seguridad:** con `SECURITY_ENABLED=true`, los endpoints de `/documents` (salvo `validity-check`) piden un ID token de Cognito del grupo `FLEET_ADMIN`. En Swagger UI use **Authorize** y pegue el token. En local, con `SECURITY_ENABLED=false`, «Try it out» funciona sin token. Por eso, en un ambiente accesible por otras personas y con la seguridad apagada, ponga `OPENAPI_ENABLED=false`: se apagan la interfaz y el contrato, y `/swagger-ui.html` y `/v3/api-docs` responden 404.
 
 ## 3. Ejecutar sin Docker
 
@@ -452,6 +452,59 @@ Cliente → API Gateway (valida el JWT de Cognito, inyecta x-origin-secret) → 
 - **Rotar el secreto:** cambie `ORIGIN_SECRET` en el `.env` y en la integración del API Gateway, y vuelva a desplegar. Entre un cambio y otro las peticiones darán 403.
 - **Probar:** `curl -i https://<DOMAIN>/health` → 403; con `-H "x-origin-secret: <secreto>"` → 200.
 
+### Seguridad: JWT de Cognito y grupo FLEET_ADMIN
+
+Además del secreto de Caddy, el servicio valida el token de Cognito que el API Gateway reenvía en `Authorization` y exige el grupo `FLEET_ADMIN`. El user pool y el API Gateway están en **otra cuenta de AWS**, y no hace falta ningún permiso entre cuentas: las claves públicas del pool (`<emisor>/.well-known/jwks.json`) son públicas. El servicio las descarga la primera vez que llega un token y las guarda en caché.
+
+| Petición | Qué exige |
+|---|---|
+| `/documents/**` (todas las operaciones del API Gateway) | JWT válido de Cognito con `FLEET_ADMIN` en `cognito:groups` |
+| `GET /documents/validity-check` | Nada más: basta el secreto `x-origin-secret` que valida Caddy. El token ni se lee. |
+| `/health`, `/prometheus`, Swagger, `/error` | Abiertos (operación y documentación) |
+
+Se comprueba la firma RS256 con el JWKS del pool, que no esté vencido (`exp` y `nbf`, con 60 s de tolerancia), el emisor (`iss`), el tipo de token (`token_use`) y el app client (`aud` en el ID token, `client_id` en el access token). El encabezado acepta `Bearer <token>` y también el token solo, que es como suele llegar desde el API Gateway. Un token revocado (por ejemplo, tras cerrar sesión) se acepta hasta su vencimiento, porque la validación no consulta a Cognito.
+
+**Variables** (en `.env`; ver [`.env.example`](.env.example)):
+
+| Variable | Valor | Para qué |
+|---|---|---|
+| `SECURITY_ENABLED` | `true` (por defecto) / `false` | Encender o apagar la validación. Con `false` no se pide token y se escribe un WARN al arrancar. |
+| `COGNITO_ISSUER_URI` | `https://cognito-idp.us-east-1.amazonaws.com/us-east-1_dQAlPTB23` | Emisor de los tokens; de ahí sale la URL del JWKS. |
+| `COGNITO_TOKEN_USE` | `id` (por defecto) / `access` | Tipo de token que manda el API Gateway. |
+| `COGNITO_CLIENT_IDS` | `2o56a6s9hml2mv078c983mqt5n` | App clients aceptados, separados por comas. |
+| `SECURITY_REQUIRED_GROUP` | `FLEET_ADMIN` | Grupo de Cognito exigido. |
+| `SECURITY_LOG_LEVEL` | `INFO` / `DEBUG` | Con `DEBUG` se registra cada token aceptado (usuario y grupos). |
+
+Con la seguridad activa y sin `COGNITO_ISSUER_URI` o `COGNITO_CLIENT_IDS`, el servicio **no arranca** y lo dice en el log. Así no corre desprotegido por un `.env` incompleto. En desarrollo ponga `SECURITY_ENABLED=false`.
+
+**Respuestas.** Todas usan Problem Details (`application/problem+json`) con `X-Correlation-Id`:
+
+- **401 No autenticado:** falta el token o no es válido. La cabecera `WWW-Authenticate` es `Bearer` si falta, `Bearer error="invalid_request"` si `Authorization` está mal formada y `Bearer error="invalid_token"` en los demás casos.
+- **403 Acceso denegado:** el token es válido, pero el usuario no está en el grupo.
+- **503 Servicio no disponible:** no se pudo descargar el JWKS.
+
+**Diagnóstico.** Cada rechazo deja un WARN (ERROR si es 503) del logger `...rest.security.SecurityFailureHandler` con el campo `security.reason`, y suma 1 a la métrica `fleetops_security_auth_failures_total{reason=...}`. El log incluye los claims del token útiles para comparar con la configuración (`token.kid`, `token.iss`, `token.token_use`, `token.client`, `token.exp`, `token.sub`). Nunca incluye el token ni el correo. Para buscarlos en Grafana (Loki): `{service="documents-service"} | json | security_reason != ""`.
+
+| `security.reason` | Síntoma | Causa probable | Solución |
+|---|---|---|---|
+| `MISSING_TOKEN` | 401 en todo | El API Gateway no reenvía `Authorization`, o se llama al servicio sin pasar por el API Gateway. | Revisar el mapeo de parámetros de la integración. |
+| `MALFORMED_HEADER` / `MALFORMED_TOKEN` | 401 | `Authorization` no trae un JWT (por ejemplo, `Basic ...` o el token cortado). | Revisar qué envía el cliente. |
+| `ISSUER_MISMATCH` | 401 con tokens nuevos | El `token.iss` del log no coincide con `COGNITO_ISSUER_URI`. Puede ser otro pool, o una barra o región distinta. | Copiar el `iss` exacto del token. |
+| `CLIENT_MISMATCH` | 401 | El `token.client` del log no está en `COGNITO_CLIENT_IDS`. | Agregar el app client. |
+| `TOKEN_USE_MISMATCH` | 401 | Llega un access token y se espera un ID token, o al revés. | Ajustar `COGNITO_TOKEN_USE`. |
+| `UNKNOWN_KID` | 401 | El `token.kid` no está en el JWKS del pool configurado: el token es de otro pool. | Revisar `COGNITO_ISSUER_URI`. |
+| `BAD_SIGNATURE` | 401 | El token fue alterado o firmado por otra clave. | Pedir un token nuevo. |
+| `EXPIRED` / `NOT_YET_VALID` | 401 tras un rato | El token venció (Cognito: 1 h por defecto), o el reloj de la EC2 está desfasado. | Refrescar el token; revisar la hora (`timedatectl`). |
+| `MISSING_GROUP` | 403 | El usuario (`user.name` y `user.groups` en el log) no está en `FLEET_ADMIN`. | Agregarlo al grupo en Cognito (cuenta del API Gateway) y pedir un token nuevo. |
+| `IDP_UNAVAILABLE` | 503 | La EC2 no llega a `cognito-idp.us-east-1.amazonaws.com` (salida a internet, DNS o un bloqueo). | Desde la EC2: `curl <emisor>/.well-known/jwks.json`. |
+
+**Activación en la EC2.** Hágalo **antes** de desplegar esta versión, porque si faltan las variables el servicio no arranca:
+
+1. En `/opt/fleetops/documents/.env` agregue `SECURITY_ENABLED=false`, `COGNITO_ISSUER_URI`, `COGNITO_TOKEN_USE=id` y `COGNITO_CLIENT_IDS`.
+2. Despliegue y compruebe que todo sigue funcionando.
+3. Cambie a `SECURITY_ENABLED=true` y reinicie: `docker compose up -d documents-service`. El log de arranque muestra «Seguridad activa: ...» con el emisor, el JWKS y el grupo.
+4. Pruebe por el API Gateway con un usuario de `FLEET_ADMIN` (200), uno sin el grupo (403) y sin token. Sin token, el autorizador del API Gateway ya responde 401.
+
 ## 8. Limitaciones conocidas y próximos pasos
 
 **Limitaciones de esta versión**
@@ -463,7 +516,7 @@ Cliente → API Gateway (valida el JWT de Cognito, inyecta x-origin-secret) → 
 - `docker-compose.yml` monta `database/document_seed_dev.sql` también en el servidor (`deploy.yml` usa el mismo compose). Con las réplicas ya alimentadas por eventos, conviene sacar la semilla del compose de producción.
 - Sin migraciones: los scripts de `database/` solo corren cuando el volumen de PostgreSQL está vacío. Un cambio de esquema exige recrear la base.
 - La regla «la nueva fecha de renovación debe ser futura» y las demás de HU-DOC-04/05 no aplican todavía.
-- La autenticación y los roles no están definidos (DAS sec. 12, punto 15). Hoy el servicio solo comprueba el secreto `x-origin-secret` (Caddy); falta validar el JWT de Cognito y los grupos en el servicio.
+- Autorización por un solo grupo (`FLEET_ADMIN`) para todas las operaciones, salvo `GET /documents/validity-check`. Los roles finos por operación siguen por definir (DAS sec. 12, punto 15). La validación del JWT es local: un token revocado se acepta hasta que vence.
 
 **Puntos abiertos del DAS (sección 12)**
 - #1: `previous_document_id` en `document_renewed_event`; el equipo lo lleva al catálogo `fleetops-contracts`.
