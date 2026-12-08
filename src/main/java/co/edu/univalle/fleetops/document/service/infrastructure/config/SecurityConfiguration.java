@@ -60,6 +60,16 @@ public class SecurityConfiguration {
 
 	private static final Logger log = LoggerFactory.getLogger(SecurityConfiguration.class);
 
+	/**
+	 * Configuración común de una API sin estado.
+	 *
+	 * <p>CSRF se desactiva a propósito (java:S4502 revisado): un ataque CSRF depende de que el navegador adjunte solo
+	 * una credencial ambiental (cookie de sesión o Basic). Esta API no tiene sesiones, cookies ni login por
+	 * formulario: se autentica únicamente con el JWT en la cabecera {@code Authorization}, que el navegador nunca
+	 * envía por su cuenta, y el API Gateway agrega el secreto de origen. Con CSRF activo, los POST del API Gateway
+	 * recibirían 403 por no traer el token CSRF.
+	 */
+	@SuppressWarnings("java:S4502")
 	static HttpSecurity stateless(HttpSecurity http) {
 		return http.csrf(AbstractHttpConfigurer::disable)
 			.httpBasic(AbstractHttpConfigurer::disable)
