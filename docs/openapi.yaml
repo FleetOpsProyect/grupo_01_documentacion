@@ -15,7 +15,7 @@ info:
     - Errores en Problem Details (RFC 9457), con mensajes en español y `detalles` por campo en los 422: **400** parámetro o JSON inválido, **404** no existe, **409** conflicto, **422** regla de negocio, **503** base de datos no disponible.
     - Paginación: `page` desde 0 y `size` de 1 a 100 (20 por defecto).
     - `X-Correlation-Id`: opcional en la petición (UUID); toda respuesta lo incluye y sirve para rastrear la operación en los logs.
-    - Sin autenticación: los roles están por definir en el SAD general (DAS sec. 10).
+    - Seguridad: los endpoints de `/documents` exigen un JWT de Amazon Cognito (ID token por defecto) en `Authorization: Bearer <token>` con el grupo `FLEET_ADMIN` en `cognito:groups`: **401** sin token o con un token inválido, **403** sin el grupo. `GET /documents/validity-check` y `GET /health` no piden token. Pulse **Authorize** para probar. En desarrollo se desactiva con `SECURITY_ENABLED=false`.
 
     ### Referencias
     DAS: `context/G01_DAS_Documentos.md` · Endpoints y eventos: `docs/G01_Endpoints_Documentacion.xlsx` · Historias de usuario: `docs/G01_Historias_Usuario.md`
@@ -190,6 +190,42 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: "#/components/headers/CorrelationId"
+        "401":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: No autenticado
+                    status: 401
+                    detail: La petición requiere un token válido de Cognito en la
+                      cabecera Authorization.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "Falta el token de Cognito o no es válido (firma, vencimiento,\
+            \ emisor, tipo o app client). El motivo exacto queda en el log del servicio."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "403":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: Acceso denegado
+                    status: 403
+                    detail: El usuario no pertenece al grupo autorizado para esta
+                      operación.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "El token es válido, pero el usuario no pertenece al grupo\
+            \ requerido (FLEET_ADMIN)."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
         "500":
           content:
             application/problem+json:
@@ -226,6 +262,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: "#/components/headers/CorrelationId"
+      security:
+      - cognito: []
       summary: Listar documentos
       tags:
       - Documentos
@@ -405,6 +443,42 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: "#/components/headers/CorrelationId"
+        "401":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: No autenticado
+                    status: 401
+                    detail: La petición requiere un token válido de Cognito en la
+                      cabecera Authorization.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "Falta el token de Cognito o no es válido (firma, vencimiento,\
+            \ emisor, tipo o app client). El motivo exacto queda en el log del servicio."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "403":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: Acceso denegado
+                    status: 403
+                    detail: El usuario no pertenece al grupo autorizado para esta
+                      operación.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "El token es válido, pero el usuario no pertenece al grupo\
+            \ requerido (FLEET_ADMIN)."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
         "409":
           content:
             application/problem+json:
@@ -522,6 +596,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: "#/components/headers/CorrelationId"
+      security:
+      - cognito: []
       summary: Registrar un documento
       tags:
       - Documentos
@@ -625,6 +701,42 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: "#/components/headers/CorrelationId"
+        "401":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: No autenticado
+                    status: 401
+                    detail: La petición requiere un token válido de Cognito en la
+                      cabecera Authorization.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "Falta el token de Cognito o no es válido (firma, vencimiento,\
+            \ emisor, tipo o app client). El motivo exacto queda en el log del servicio."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "403":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: Acceso denegado
+                    status: 403
+                    detail: El usuario no pertenece al grupo autorizado para esta
+                      operación.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "El token es válido, pero el usuario no pertenece al grupo\
+            \ requerido (FLEET_ADMIN)."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
         "404":
           content:
             application/problem+json:
@@ -678,6 +790,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: "#/components/headers/CorrelationId"
+      security:
+      - cognito: []
       summary: Consultar el cumplimiento documental de un vehículo o conductor
       tags:
       - Consultas de gestión
@@ -794,6 +908,42 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: "#/components/headers/CorrelationId"
+        "401":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: No autenticado
+                    status: 401
+                    detail: La petición requiere un token válido de Cognito en la
+                      cabecera Authorization.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "Falta el token de Cognito o no es válido (firma, vencimiento,\
+            \ emisor, tipo o app client). El motivo exacto queda en el log del servicio."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "403":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: Acceso denegado
+                    status: 403
+                    detail: El usuario no pertenece al grupo autorizado para esta
+                      operación.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "El token es válido, pero el usuario no pertenece al grupo\
+            \ requerido (FLEET_ADMIN)."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
         "500":
           content:
             application/problem+json:
@@ -830,6 +980,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: "#/components/headers/CorrelationId"
+      security:
+      - cognito: []
       summary: Consultar los documentos próximos a vencer
       tags:
       - Consultas de gestión
@@ -1104,6 +1256,42 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: "#/components/headers/CorrelationId"
+        "401":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: No autenticado
+                    status: 401
+                    detail: La petición requiere un token válido de Cognito en la
+                      cabecera Authorization.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "Falta el token de Cognito o no es válido (firma, vencimiento,\
+            \ emisor, tipo o app client). El motivo exacto queda en el log del servicio."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "403":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: Acceso denegado
+                    status: 403
+                    detail: El usuario no pertenece al grupo autorizado para esta
+                      operación.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "El token es válido, pero el usuario no pertenece al grupo\
+            \ requerido (FLEET_ADMIN)."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
         "404":
           content:
             application/problem+json:
@@ -1157,6 +1345,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: "#/components/headers/CorrelationId"
+      security:
+      - cognito: []
       summary: Consultar un documento
       tags:
       - Documentos
@@ -1241,6 +1431,42 @@ paths:
               schema:
                 $ref: "#/components/schemas/ProblemDetails"
           description: "El id no es un UUID, o el JSON está mal formado."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "401":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: No autenticado
+                    status: 401
+                    detail: La petición requiere un token válido de Cognito en la
+                      cabecera Authorization.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "Falta el token de Cognito o no es válido (firma, vencimiento,\
+            \ emisor, tipo o app client). El motivo exacto queda en el log del servicio."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "403":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: Acceso denegado
+                    status: 403
+                    detail: El usuario no pertenece al grupo autorizado para esta
+                      operación.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "El token es válido, pero el usuario no pertenece al grupo\
+            \ requerido (FLEET_ADMIN)."
           headers:
             X-Correlation-Id:
               $ref: "#/components/headers/CorrelationId"
@@ -1352,6 +1578,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: "#/components/headers/CorrelationId"
+      security:
+      - cognito: []
       summary: Corregir un documento
       tags:
       - Documentos
@@ -1429,6 +1657,42 @@ paths:
               schema:
                 $ref: "#/components/schemas/ProblemDetails"
           description: "El id no es un UUID, o el JSON está mal formado."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "401":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: No autenticado
+                    status: 401
+                    detail: La petición requiere un token válido de Cognito en la
+                      cabecera Authorization.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "Falta el token de Cognito o no es válido (firma, vencimiento,\
+            \ emisor, tipo o app client). El motivo exacto queda en el log del servicio."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "403":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: Acceso denegado
+                    status: 403
+                    detail: El usuario no pertenece al grupo autorizado para esta
+                      operación.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "El token es válido, pero el usuario no pertenece al grupo\
+            \ requerido (FLEET_ADMIN)."
           headers:
             X-Correlation-Id:
               $ref: "#/components/headers/CorrelationId"
@@ -1524,6 +1788,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: "#/components/headers/CorrelationId"
+      security:
+      - cognito: []
       summary: Anular un documento
       tags:
       - Documentos
@@ -1623,6 +1889,42 @@ paths:
               schema:
                 $ref: "#/components/schemas/ProblemDetails"
           description: "El id no es un UUID, o el JSON está mal formado."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "401":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: No autenticado
+                    status: 401
+                    detail: La petición requiere un token válido de Cognito en la
+                      cabecera Authorization.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "Falta el token de Cognito o no es válido (firma, vencimiento,\
+            \ emisor, tipo o app client). El motivo exacto queda en el log del servicio."
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+        "403":
+          content:
+            application/problem+json:
+              examples:
+                default:
+                  value:
+                    title: Acceso denegado
+                    status: 403
+                    detail: El usuario no pertenece al grupo autorizado para esta
+                      operación.
+                    instance: /documents
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+          description: "El token es válido, pero el usuario no pertenece al grupo\
+            \ requerido (FLEET_ADMIN)."
           headers:
             X-Correlation-Id:
               $ref: "#/components/headers/CorrelationId"
@@ -1750,6 +2052,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: "#/components/headers/CorrelationId"
+      security:
+      - cognito: []
       summary: Renovar un documento
       tags:
       - Documentos
@@ -2419,3 +2723,10 @@ components:
           format: int32
           description: Total de páginas.
           example: 1
+  securitySchemes:
+    cognito:
+      bearerFormat: JWT
+      description: "ID token de Amazon Cognito (pool del API Gateway) con el grupo\
+        \ FLEET_ADMIN en cognito:groups. Pegue solo el token, sin «Bearer»."
+      scheme: bearer
+      type: http

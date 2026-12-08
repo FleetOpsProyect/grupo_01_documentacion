@@ -21,6 +21,8 @@ import io.swagger.v3.oas.models.media.StringSchema;
 import io.swagger.v3.oas.models.parameters.Parameter;
 import io.swagger.v3.oas.models.responses.ApiResponse;
 import io.swagger.v3.oas.models.responses.ApiResponses;
+import io.swagger.v3.oas.models.security.SecurityRequirement;
+import io.swagger.v3.oas.models.security.SecurityScheme;
 import io.swagger.v3.oas.models.servers.Server;
 import io.swagger.v3.oas.models.tags.Tag;
 import org.springdoc.core.customizers.OpenApiCustomizer;
@@ -55,6 +57,13 @@ public class OpenApiConfiguration {
 
 	static final String ACTUATOR_JSON = "application/vnd.spring-boot.actuator.v3+json";
 
+	static final String SECURITY_SCHEME = "cognito";
+
+	/**
+	 * Única operación de {@code /documents} sin token: le basta el secreto del API Gateway que valida Caddy.
+	 */
+	static final String PUBLIC_DOCUMENTS_PATH = "/documents/validity-check";
+
 	private static final String DESCRIPTION = """
 			API REST del servicio de **Documentación y Seguros** de FleetOps. Controla la vigencia del SOAT, la \
 			revisión tecnomecánica y la licencia de conducción, verifica que cada vehículo tenga su tarjeta de \
@@ -79,7 +88,10 @@ public class OpenApiConfiguration {
 			- Paginación: `page` desde 0 y `size` de 1 a 100 (20 por defecto).
 			- `X-Correlation-Id`: opcional en la petición (UUID); toda respuesta lo incluye y sirve para rastrear la \
 			operación en los logs.
-			- Sin autenticación: los roles están por definir en el SAD general (DAS sec. 10).
+			- Seguridad: los endpoints de `/documents` exigen un JWT de Amazon Cognito (ID token por defecto) en \
+			`Authorization: Bearer <token>` con el grupo `FLEET_ADMIN` en `cognito:groups`: **401** sin token o con \
+			un token inválido, **403** sin el grupo. `GET /documents/validity-check` y `GET /health` no piden token. \
+			Pulse **Authorize** para probar. En desarrollo se desactiva con `SECURITY_ENABLED=false`.
 
 			### Referencias
 			DAS: `context/G01_DAS_Documentos.md` · Endpoints y eventos: `docs/G01_Endpoints_Documentacion.xlsx` · \
@@ -131,9 +143,46 @@ public class OpenApiConfiguration {
 			}
 			components.addParameters(CORRELATION_ID_COMPONENT, correlationIdParameter());
 			components.addHeaders(CORRELATION_ID_COMPONENT, correlationIdHeader());
+			components.addSecuritySchemes(SECURITY_SCHEME, securityScheme());
 			openApi.path("/health", healthPath());
 			openApi.getPaths().values().forEach(OpenApiConfiguration::completeOperations);
+			openApi.getPaths().forEach(OpenApiConfiguration::secureOperations);
 		};
+	}
+
+	/**
+	 * Las operaciones de {@code /documents}, salvo {@code GET /documents/validity-check}, exigen el JWT de Cognito con
+	 * el grupo requerido ({@code SecurityConfiguration}).
+	 */
+	private static void secureOperations(String path, PathItem item) {
+		if (!path.startsWith("/documents")) {
+			return;
+		}
+		item.readOperationsMap().forEach((method, operation) -> {
+			if (PUBLIC_DOCUMENTS_PATH.equals(path) && method == PathItem.HttpMethod.GET) {
+				return;
+			}
+			operation.addSecurityItem(new SecurityRequirement().addList(SECURITY_SCHEME));
+			ApiResponses responses = operation.getResponses();
+			responses.addApiResponse("401", problemResponse("Falta el token de Cognito o no es válido (firma, "
+					+ "vencimiento, emisor, tipo o app client). El motivo exacto queda en el log del servicio.",
+					"No autenticado", 401,
+					"La petición requiere un token válido de Cognito en la cabecera Authorization."));
+			responses.addApiResponse("403", problemResponse("El token es válido, pero el usuario no pertenece al "
+					+ "grupo requerido (FLEET_ADMIN).", "Acceso denegado", 403,
+					"El usuario no pertenece al grupo autorizado para esta operación."));
+			responses.values()
+				.forEach(response -> response.addHeaderObject(CORRELATION_ID,
+						new Header().$ref("#/components/headers/" + CORRELATION_ID_COMPONENT)));
+		});
+	}
+
+	private static SecurityScheme securityScheme() {
+		return new SecurityScheme().type(SecurityScheme.Type.HTTP)
+			.scheme("bearer")
+			.bearerFormat("JWT")
+			.description("ID token de Amazon Cognito (pool del API Gateway) con el grupo FLEET_ADMIN en "
+					+ "cognito:groups. Pegue solo el token, sin «Bearer».");
 	}
 
 	private static void completeOperations(PathItem path) {

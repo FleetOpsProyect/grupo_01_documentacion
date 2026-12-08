@@ -72,6 +72,14 @@ services:
       LOG_LEVEL: ${LOG_LEVEL}
       # Swagger UI y /v3/api-docs. Con valor por defecto: un .env sin esta variable los deja encendidos
       OPENAPI_ENABLED: ${OPENAPI_ENABLED:-true}
+      # Seguridad: JWT de Cognito y grupo requerido. Activa si no se define: sin COGNITO_ISSUER_URI ni
+      # COGNITO_CLIENT_IDS el servicio no arranca. En desarrollo, SECURITY_ENABLED=false en el .env
+      SECURITY_ENABLED: ${SECURITY_ENABLED:-true}
+      COGNITO_ISSUER_URI: ${COGNITO_ISSUER_URI:-}
+      COGNITO_TOKEN_USE: ${COGNITO_TOKEN_USE:-id}
+      COGNITO_CLIENT_IDS: ${COGNITO_CLIENT_IDS:-}
+      SECURITY_REQUIRED_GROUP: ${SECURITY_REQUIRED_GROUP:-FLEET_ADMIN}
+      SECURITY_LOG_LEVEL: ${SECURITY_LOG_LEVEL:-INFO}
       JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS}
       # Mensajería (HU-DOC-10). Con valor por defecto vacío: un .env sin estas variables deja la mensajería
       # apagada y el servicio arranca igual que antes

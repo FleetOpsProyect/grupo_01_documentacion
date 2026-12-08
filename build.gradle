@@ -47,9 +47,13 @@ dependencies {
 	// La línea 3.x es la de Spring Boot 4. Se fija la 3.1.1, compilada contra Spring Boot 4.1.0, la más reciente que no
 	// supera la 4.1.1 del proyecto; la 3.2.0 usa 4.1.2 y la 3.2.1 usa 4.2.0. No hay BOM que la administre
 	implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.1.1'
+	// Seguridad: valida el JWT de Cognito (cuenta del API Gateway) y exige el grupo requerido. Se apaga con
+	// SECURITY_ENABLED=false
+	implementation 'org.springframework.boot:spring-boot-starter-security-oauth2-resource-server'
 
 	testImplementation 'org.springframework.boot:spring-boot-starter-data-jpa-test'
 	testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
+	testImplementation 'org.springframework.boot:spring-boot-starter-security-oauth2-resource-server-test'
 	// Prueba de integración contra PostgreSQL real con los scripts de database/ (DAS sec. 10)
 	testImplementation 'org.springframework.boot:spring-boot-testcontainers'
 	testImplementation 'org.testcontainers:testcontainers-junit-jupiter'
