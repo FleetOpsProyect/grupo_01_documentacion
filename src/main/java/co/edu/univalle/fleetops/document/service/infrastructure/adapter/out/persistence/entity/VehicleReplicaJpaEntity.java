@@ -37,10 +37,13 @@ public class VehicleReplicaJpaEntity {
 
 	public VehicleReplicaJpaEntity(UUID vehicleId, String licensePlate, Instant lastEventAt, Instant updatedAt) {
 		this.vehicleId = vehicleId;
-		activate(licensePlate, lastEventAt, updatedAt);
+		this.licensePlate = licensePlate;
+		this.active = true;
+		this.lastEventAt = lastEventAt;
+		this.updatedAt = updatedAt;
 	}
 
-	public final void activate(String newLicensePlate, Instant eventAt, Instant changedAt) {
+	public void activate(String newLicensePlate, Instant eventAt, Instant changedAt) {
 		this.licensePlate = newLicensePlate;
 		this.active = true;
 		this.lastEventAt = eventAt;

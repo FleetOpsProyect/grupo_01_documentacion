@@ -37,10 +37,13 @@ public class DriverReplicaJpaEntity {
 
 	public DriverReplicaJpaEntity(UUID driverId, String fullName, Instant lastEventAt, Instant updatedAt) {
 		this.driverId = driverId;
-		activate(fullName, lastEventAt, updatedAt);
+		this.fullName = fullName;
+		this.active = true;
+		this.lastEventAt = lastEventAt;
+		this.updatedAt = updatedAt;
 	}
 
-	public final void activate(String newFullName, Instant eventAt, Instant changedAt) {
+	public void activate(String newFullName, Instant eventAt, Instant changedAt) {
 		this.fullName = newFullName;
 		this.active = true;
 		this.lastEventAt = eventAt;
