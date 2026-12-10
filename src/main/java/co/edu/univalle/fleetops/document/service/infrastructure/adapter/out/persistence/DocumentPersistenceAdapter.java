@@ -73,6 +73,16 @@ public class DocumentPersistenceAdapter implements DocumentRepository {
 	}
 
 	@Override
+	public List<Document> findCancelledExpired(OwnerRef owner, DocumentTypeCode documentType, LocalDate today) {
+		return this.repository
+			.findByOwnerTypeAndOwnerIdAndDocumentTypeAndStatusAndExpirationDateBefore(owner.ownerType().name(),
+					owner.ownerId(), documentType.name(), DocumentStatus.CANCELLED.name(), today)
+			.stream()
+			.map(DocumentPersistenceMapper::toDomain)
+			.toList();
+	}
+
+	@Override
 	public void save(Document document) {
 		try {
 			this.repository.saveAndFlush(DocumentPersistenceMapper.toEntity(document));

@@ -130,6 +130,17 @@ public final class Document {
 		return document;
 	}
 
+	/**
+	 * Deja pendiente {@link DocumentRenewed} por un documento anulado y vencido al que este reemplaza, para que
+	 * Vehículos o Conductores levanten el bloqueo que aquel causó (O-08).
+	 *
+	 * @param cancelled documento anulado, del mismo propietario y tipo
+	 */
+	public void liftBlockOf(Document cancelled) {
+		this.domainEvents.add(new DocumentRenewed(this.id, cancelled.id, RenewalOrigin.RENEWAL, this.documentType,
+				this.owner, cancelled.validity.expirationDate(), this.validity.expirationDate(), this.createdAt));
+	}
+
 	public static Document reconstitute(DocumentRegistration registration, DocumentTypeCode documentType,
 										DocumentStatus status, Instant createdAt, Instant updatedAt,
 										UUID previousDocumentId, String cancellationReason, Instant cancelledAt) {

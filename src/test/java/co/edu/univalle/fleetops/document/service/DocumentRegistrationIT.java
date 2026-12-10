@@ -3,6 +3,7 @@ package co.edu.univalle.fleetops.document.service;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -131,6 +132,54 @@ class DocumentRegistrationIT {
 				"SELECT event_type FROM document.outbox_events WHERE aggregate_id = ? ORDER BY event_type",
 				String.class, documentId))
 			.containsExactly("document_expired_event", "document_registered_event");
+	}
+
+	@Test
+	void should_lift_the_block_of_a_cancelled_expired_document_when_a_valid_one_is_registered() throws Exception {
+		// Arrange: SOAT vencido que bloquea al vehículo, anulado después
+		UUID vehicle = newVehicle(true);
+		UUID expired = registerAndGetId(vehicleDocument("SOAT", vehicle, uniqueNumber("SOAT"), TODAY.minusDays(1)));
+		cancel(expired);
+		assertThat(events(expired)).containsExactly("document_expired_event", "document_registered_event");
+
+		// Act
+		UUID valid = registerAndGetId(vehicleDocument("SOAT", vehicle, uniqueNumber("SOAT"), TODAY.plusYears(1)));
+
+		// Assert
+		assertThat(events(valid)).containsExactly("document_registered_event", "document_renewed_event");
+		assertThat(this.jdbc.queryForObject("""
+				SELECT payload->'data'->>'previous_document_id' FROM document.outbox_events
+				WHERE aggregate_id = ? AND event_type = 'document_renewed_event'""", String.class, valid))
+			.isEqualTo(expired.toString());
+	}
+
+	@Test
+	void should_keep_the_block_when_the_new_document_is_also_expired() throws Exception {
+		// Arrange
+		UUID vehicle = newVehicle(true);
+		cancel(registerAndGetId(vehicleDocument("SOAT", vehicle, uniqueNumber("SOAT"), TODAY.minusDays(1))));
+
+		// Act
+		UUID expired = registerAndGetId(vehicleDocument("SOAT", vehicle, uniqueNumber("SOAT"), TODAY.minusDays(1)));
+
+		// Assert
+		assertThat(events(expired)).containsExactly("document_expired_event", "document_registered_event");
+	}
+
+	@Test
+	void should_ignore_cancelled_documents_that_block_nothing_of_the_new_one() throws Exception {
+		// Arrange: un SOAT anulado cuando aún regía, una tecnomecánica vencida y el SOAT vencido de otro vehículo
+		UUID vehicle = newVehicle(true);
+		cancel(registerAndGetId(vehicleDocument("SOAT", vehicle, uniqueNumber("SOAT"), TODAY.plusYears(1))));
+		cancel(registerAndGetId(
+				vehicleDocument("TECHNICAL_INSPECTION", vehicle, uniqueNumber("RTM"), TODAY.minusDays(1))));
+		cancel(registerAndGetId(vehicleDocument("SOAT", newVehicle(true), uniqueNumber("SOAT"), TODAY.minusDays(1))));
+
+		// Act
+		UUID valid = registerAndGetId(vehicleDocument("SOAT", vehicle, uniqueNumber("SOAT"), TODAY.plusYears(1)));
+
+		// Assert
+		assertThat(events(valid)).containsExactly("document_registered_event");
 	}
 
 	@Test
@@ -268,6 +317,19 @@ class DocumentRegistrationIT {
 			.andExpect(status().isCreated())
 			.andReturn();
 		return UUID.fromString(result.getResponse().getHeader("Location").replace("/documents/", ""));
+	}
+
+	private void cancel(UUID documentId) throws Exception {
+		this.mockMvc
+			.perform(post("/documents/{id}/cancellation", documentId).contentType(MediaType.APPLICATION_JSON)
+				.content("{ \"reason\": \"Registrado por error\" }"))
+			.andExpect(status().isOk());
+	}
+
+	private List<String> events(UUID documentId) {
+		return this.jdbc.queryForList(
+				"SELECT event_type FROM document.outbox_events WHERE aggregate_id = ? ORDER BY event_type",
+				String.class, documentId);
 	}
 
 	private void changeStatus(UUID documentId, String status) {

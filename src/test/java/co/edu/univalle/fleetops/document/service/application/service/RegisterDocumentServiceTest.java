@@ -2,6 +2,7 @@ package co.edu.univalle.fleetops.document.service.application.service;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -25,14 +26,19 @@ import co.edu.univalle.fleetops.document.service.application.port.out.OutboxRepo
 import co.edu.univalle.fleetops.document.service.application.port.out.OwnerReplicaRepository;
 import co.edu.univalle.fleetops.document.service.domain.event.DocumentExpired;
 import co.edu.univalle.fleetops.document.service.domain.event.DocumentRegistered;
+import co.edu.univalle.fleetops.document.service.domain.event.DocumentRenewed;
+import co.edu.univalle.fleetops.document.service.domain.event.RenewalOrigin;
 import co.edu.univalle.fleetops.document.service.domain.exception.BusinessRuleViolationException;
 import co.edu.univalle.fleetops.document.service.domain.exception.DomainConflictException;
 import co.edu.univalle.fleetops.document.service.domain.model.Document;
+import co.edu.univalle.fleetops.document.service.domain.model.DocumentNumber;
+import co.edu.univalle.fleetops.document.service.domain.model.DocumentRegistration;
 import co.edu.univalle.fleetops.document.service.domain.model.DocumentStatus;
 import co.edu.univalle.fleetops.document.service.domain.model.DocumentTypeCode;
 import co.edu.univalle.fleetops.document.service.domain.model.DocumentTypeRules;
 import co.edu.univalle.fleetops.document.service.domain.model.OwnerRef;
 import co.edu.univalle.fleetops.document.service.domain.model.OwnerType;
+import co.edu.univalle.fleetops.document.service.domain.model.ValidityPeriod;
 import co.edu.univalle.fleetops.document.service.domain.service.DocumentStatusCalculator;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -59,6 +65,12 @@ class RegisterDocumentServiceTest {
 	private static final UUID EVENT_ID = UUID.fromString("019a2f4e-8b1c-7d2a-9e3f-00000000e001");
 
 	private static final UUID SECOND_EVENT_ID = UUID.fromString("019a2f4e-8b1c-7d2a-9e3f-00000000e002");
+
+	private static final UUID THIRD_EVENT_ID = UUID.fromString("019a2f4e-8b1c-7d2a-9e3f-00000000e003");
+
+	private static final UUID CANCELLED_ID = UUID.fromString("019a1111-8b1c-7d2a-9e3f-1a2b3c4d5e6f");
+
+	private static final UUID OTHER_CANCELLED_ID = UUID.fromString("019a2222-8b1c-7d2a-9e3f-1a2b3c4d5e6f");
 
 	private static final UUID CORRELATION_ID = UUID.fromString("6f1c2b7e-3d4a-4b5c-9d6e-7f8a9b0c1d2e");
 
@@ -151,6 +163,51 @@ class RegisterDocumentServiceTest {
 		order.verify(this.documents).save(any(Document.class));
 		order.verify(this.outbox).append(eq(EVENT_ID), any(DocumentRegistered.class), eq(CORRELATION_ID));
 		order.verify(this.outbox).append(eq(SECOND_EVENT_ID), any(DocumentExpired.class), eq(CORRELATION_ID));
+	}
+
+	@Test
+	void should_lift_the_block_of_every_cancelled_document_that_had_expired() {
+		// Arrange
+		LocalDate expiration = LocalDate.of(2027, 9, 30);
+		givenTheCatalogHas(SOAT_RULES);
+		givenIds(DOCUMENT_ID, EVENT_ID, SECOND_EVENT_ID, THIRD_EVENT_ID);
+		givenTheClock();
+		given(this.owners.isActiveOwner(VEHICLE)).willReturn(true);
+		given(this.documents.findCancelledExpired(VEHICLE, DocumentTypeCode.SOAT, TODAY))
+			.willReturn(List.of(cancelledSoat(CANCELLED_ID, TODAY.minusDays(1)),
+					cancelledSoat(OTHER_CANCELLED_ID, TODAY.minusDays(40))));
+		given(this.correlationIds.currentCorrelationId()).willReturn(Optional.of(CORRELATION_ID));
+
+		// Act
+		this.service.register(soatCommand("AT-1", expiration));
+
+		// Assert (O-08: Vehículos quita el bloqueo del documento que llega en previous_document_id)
+		InOrder order = inOrder(this.documents, this.outbox);
+		order.verify(this.documents).save(any(Document.class));
+		order.verify(this.outbox).append(eq(EVENT_ID), any(DocumentRegistered.class), eq(CORRELATION_ID));
+		order.verify(this.outbox).append(SECOND_EVENT_ID, new DocumentRenewed(DOCUMENT_ID, CANCELLED_ID,
+				RenewalOrigin.RENEWAL, DocumentTypeCode.SOAT, VEHICLE, TODAY.minusDays(1), expiration, NOW),
+				CORRELATION_ID);
+		order.verify(this.outbox).append(THIRD_EVENT_ID, new DocumentRenewed(DOCUMENT_ID, OTHER_CANCELLED_ID,
+				RenewalOrigin.RENEWAL, DocumentTypeCode.SOAT, VEHICLE, TODAY.minusDays(40), expiration, NOW),
+				CORRELATION_ID);
+	}
+
+	@Test
+	void should_keep_the_block_when_the_new_document_is_already_expired() {
+		// Arrange
+		givenTheCatalogHas(SOAT_RULES);
+		givenIds(DOCUMENT_ID, EVENT_ID, SECOND_EVENT_ID);
+		givenTheClock();
+		given(this.owners.isActiveOwner(VEHICLE)).willReturn(true);
+		given(this.correlationIds.currentCorrelationId()).willReturn(Optional.empty());
+
+		// Act
+		this.service.register(soatCommand("AT-1", TODAY.minusDays(1)));
+
+		// Assert
+		verify(this.documents, never()).findCancelledExpired(any(), any(), any());
+		verify(this.outbox, never()).append(any(), any(DocumentRenewed.class), any());
 	}
 
 	@Test
@@ -337,6 +394,12 @@ class RegisterDocumentServiceTest {
 	private void givenTheClock() {
 		given(this.clock.today()).willReturn(TODAY);
 		given(this.clock.now()).willReturn(NOW);
+	}
+
+	private static Document cancelledSoat(UUID id, LocalDate expirationDate) {
+		return Document.reconstitute(new DocumentRegistration(id, VEHICLE, new DocumentNumber("AT-ANULADO"),
+				"Seguros Demo S.A.", new ValidityPeriod(expirationDate.minusYears(1), expirationDate), null),
+				DocumentTypeCode.SOAT, DocumentStatus.CANCELLED, NOW, NOW, null, "Registrado por error", NOW);
 	}
 
 	private static RegisterDocumentCommand licenseCommand(LocalDate expirationDate) {

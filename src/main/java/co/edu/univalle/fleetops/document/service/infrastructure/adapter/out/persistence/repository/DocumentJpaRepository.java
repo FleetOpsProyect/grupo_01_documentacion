@@ -28,6 +28,9 @@ public interface DocumentJpaRepository extends JpaRepository<DocumentJpaEntity, 
 	List<DocumentJpaEntity> findByOwnerTypeAndOwnerIdAndStatusIn(String ownerType, UUID ownerId,
 			Collection<String> statuses);
 
+	List<DocumentJpaEntity> findByOwnerTypeAndOwnerIdAndDocumentTypeAndStatusAndExpirationDateBefore(
+			String ownerType, UUID ownerId, String documentType, String status, LocalDate date);
+
 	/**
 	 * Candidatos del job de vigencia (HU-DOC-06 y HU-DOC-07), incluidos los ya vencidos. Usa el índice parcial
 	 * ix_documents_active_expiration. Excluye los documentos cuyo propietario está dado de baja en la réplica
