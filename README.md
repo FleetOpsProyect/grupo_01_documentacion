@@ -214,6 +214,35 @@ docker compose exec -T documents-db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRE
 
 El workflow [`.github/workflows/ci-sonar.yml`](.github/workflows/ci-sonar.yml) ejecuta esos tres pasos y después el análisis de SonarCloud (con el XML de JaCoCo) en cada pull request y en cada push a `develop` y `main`. Publica los reportes de Checkstyle, pruebas y JaCoCo como artefacto `reportes`.
 
+### Escaneo de seguridad con OWASP ZAP
+
+[`security/zap/zap-scan.ps1`](security/zap/zap-scan.ps1) corre ZAP en Docker (imagen `zaproxy/zap-stable`, no hay que instalarlo). Lee el contrato del servicio en `/v3/api-docs`, prueba cada operación con el escaneo pasivo y el activo (inyecciones, XSS, path traversal, errores del servidor, cabeceras) y genera el reporte de hallazgos.
+
+**Requisitos:** Docker en ejecución, el stack local arriba (`docker compose up -d`) y `OPENAPI_ENABLED=true`.
+
+```powershell
+# Con el ID token de un usuario de FLEET_ADMIN: si no está en $env:ZAP_TOKEN, el script lo pide sin mostrarlo
+.\security\zap\zap-scan.ps1 -Label fleet-admin
+
+# Otras variantes
+.\security\zap\zap-scan.ps1 -Label sin-token -NoToken      # comprueba que todo responda 401, salvo validity-check
+.\security\zap\zap-scan.ps1 -Label rapido -Passive          # solo pasivo: no envía ataques
+.\security\zap\zap-scan.ps1 -Label fleet-admin -MaxMinutes 60 -RulesFile .\security\zap\zap-rules.tsv
+```
+
+Cada escaneo deja una carpeta en `security/zap/reports/<fecha>-<etiqueta>/`, que está en `.gitignore`:
+
+| Archivo | Para qué |
+|---|---|
+| `reporte-hallazgos.md` | Reporte en español: resumen por riesgo, detalle de cada hallazgo (URLs, evidencia, CWE y solución) y un bloque «Análisis del equipo» para marcarlo como confirmado, falso positivo, riesgo aceptado o corregido. |
+| `zap-report.html` / `.md` / `.json` | Reportes originales de ZAP. Si se edita la clasificación, el resumen se regenera con `New-ZapReport.ps1 -JsonReport <json>`. |
+
+- **Token:** nunca va en la línea de comandos ni en los reportes. Se pasa a Docker por variable de entorno, y ZAP lo agrega como `Authorization: Bearer ...` solo en las peticiones al servicio. Para un reporte completo, corra el escaneo con un usuario de `FLEET_ADMIN` y otro sin el grupo (debe dar 403).
+- **Sin token real:** para probar solo la API, levante el stack con `SECURITY_ENABLED=false`. Antes, en PowerShell: `$env:SECURITY_ENABLED='false'; docker compose up -d`.
+- **Datos de prueba:** el escaneo activo crea, anula y corrige documentos con datos basura. Al terminar, `docker compose down -v` deja la base limpia.
+- **Alcance:** solo contra el entorno local o uno de pruebas propio. No escanee producción, ni el API Gateway o Cognito (son de otra cuenta), sin la autorización de sus dueños.
+- **Falsos positivos:** después de analizarlos, regístrelos en un archivo de reglas (TSV: `id<TAB>IGNORE`; ZAP genera la plantilla con la opción `-g`) y páselo con `-RulesFile`.
+
 ## 5. Estructura del proyecto
 
 ```
@@ -226,6 +255,7 @@ El workflow [`.github/workflows/ci-sonar.yml`](.github/workflows/ci-sonar.yml) e
 ├── database/                    DDL, semilla de desarrollo y pruebas del esquema
 ├── infra/local-aws/             Emulador de AWS SNS + SQS (Moto) y script de provisión; compose independiente
 ├── infra/observability/         Prometheus, Loki, Alloy y Grafana con el dashboard de salud; compose independiente
+├── security/zap/                Escaneo de seguridad con OWASP ZAP (script y generador del reporte de hallazgos)
 ├── docs/                        Contrato de endpoints y eventos (Excel)
 └── src/main/java/co/edu/univalle/fleetops/document/service/
     ├── domain/                              NÚCLEO · Dominio (Java puro)
@@ -402,7 +432,8 @@ El stack de [`infra/observability`](infra/observability) muestra la salud del se
 | Prometheus | Lee cada 15 s las métricas del servicio (peticiones, errores, tiempos, memoria, outbox) y las guarda |
 | Loki | Guarda los logs del servicio y de PostgreSQL para buscarlos desde Grafana |
 | Alloy | Lee los logs de los contenedores en Docker y se los envía a Loki |
-| Grafana | Muestra todo en el dashboard y permite buscar métricas y logs en **Explore** |
+| node-exporter | Mide la máquina (CPU, RAM, disco y red); en la EC2, la instancia |
+| Grafana | Muestra los dashboards, evalúa las alertas y permite buscar métricas y logs en **Explore** |
 
 **Levantarlo en local.** Primero el servicio, porque el stack se une a su red `documents-net`:
 
@@ -413,7 +444,35 @@ cp .env.example .env        # cambie GRAFANA_ADMIN_PASSWORD
 docker compose up -d
 ```
 
-Abra http://localhost:3000 con el usuario `admin` y la contraseña del `.env`. El dashboard está en **Dashboards → FleetOps → FleetOps · Documentos · Salud del servicio**. Si el compose dice que falta `GRAFANA_ADMIN_PASSWORD`, defínala en el `.env`: sin ella Grafana no arranca, para no quedar con `admin`/`admin`.
+Abra http://localhost:3000 con el usuario `admin` y la contraseña del `.env`. Los dashboards están en **Dashboards → FleetOps**. Si el compose dice que falta `GRAFANA_ADMIN_PASSWORD`, defínala en el `.env`: sin ella Grafana no arranca, para no quedar con `admin`/`admin`.
+
+**Dashboards** (cada uno enlaza al otro en la esquina superior derecha):
+
+| Dashboard | Filas | Responde |
+| :-- | :-- | :-- |
+| **Salud del servicio** | Estado general · Detalle | ¿Está vivo, falla, está lento? ¿Se trabó el outbox? ¿Corrió el job de vigencia? |
+| | Seguridad (JWT de Cognito) | Rechazos 401, 403 y 503 en el rango elegido, rechazos por motivo (`security.reason`) y los últimos rechazos con su `correlation_id` |
+| | Base de datos y JVM | Conexiones del pool Hikari (en uso, libres, esperando), CPU, pausas de GC, p95 por endpoint y eventos del outbox |
+| | Logs | Últimos WARN y ERROR, con enlace a todos los logs de la petición |
+| **Infraestructura (EC2)** | Máquina · Almacenamiento | CPU, RAM, disco `/`, carga y red de la instancia; espacio y series de Prometheus |
+
+En local, el dashboard de infraestructura muestra la máquina virtual de Docker Desktop, y «Disco (/)» sale sin datos porque esa máquina no monta `/`. En la EC2 sí aparece.
+
+**Alertas.** [`grafana/provisioning/alerting/alert-rules.yml`](infra/observability/grafana/provisioning/alerting/alert-rules.yml) define las reglas como código. Se ven en **Alerting → Alert rules → FleetOps**, con su estado: *Normal*, *Pending* (se cumple la condición, pero aún no pasa el tiempo `for`) o *Firing*.
+
+| Alerta | Se dispara si | Gravedad |
+| :-- | :-- | :-- |
+| Servicio de documentos caído | Prometheus no lee las métricas por 2 min | critical |
+| Muchos errores 5xx | Más del 5 % de respuestas 5xx por 5 min | critical |
+| Servicio lento | p95 > 1 s por 10 min | warning |
+| Eventos del outbox rechazados por SNS | Algún evento en FAILED | critical |
+| Envío de eventos trabado | El pendiente más viejo supera los 10 min (en local siempre, porque la mensajería está apagada) | warning |
+| Cognito no responde | Algún 503 por no poder descargar el JWKS | critical |
+| Pico de peticiones rechazadas | Más de 20 rechazos 401/403 en 10 min | warning |
+| El job de vigencia no corrió en 26 h | No hay log de la verificación de la 01:00 | warning |
+| Disco casi lleno / RAM casi agotada | Disco > 85 % o RAM > 90 % por 10 min | critical / warning |
+
+Por ahora **no se envían notificaciones**: solo se ven en Grafana. Para recibirlas (por ejemplo, en Discord), cree un contact point en **Alerting → Contact points** y póngalo como predeterminado en **Notification policies**. Mientras no haya uno, Grafana intenta usar el correo por defecto y deja un error en su log («SMTP not configured»); no afecta nada más.
 
 **Puertos.**
 
@@ -421,6 +480,7 @@ Abra http://localhost:3000 con el usuario `admin` y la contraseña del `.env`. E
 | :-- | :-- | :-- |
 | 8082 (`MANAGEMENT_PORT`) | Métricas del servicio en `/prometheus` | En ningún lado: solo dentro de Docker |
 | 9090, 3100, 12345 | Prometheus, Loki y Alloy | Solo en `127.0.0.1` (no tienen contraseña) |
+| 9100 | node-exporter | En ningún lado: solo Prometheus lo consulta, por la red interna |
 | 3000 | Grafana | `127.0.0.1` en local; en la EC2, según `GRAFANA_BIND_ADDRESS` |
 
 **Cambiar la contraseña de Grafana.** `GRAFANA_ADMIN_PASSWORD` solo se aplica la primera vez que arranca Grafana; cambiarla después en el `.env` no tiene efecto. Use la interfaz (perfil del usuario) o:
@@ -429,7 +489,7 @@ Abra http://localhost:3000 con el usuario `admin` y la contraseña del `.env`. E
 docker compose exec grafana grafana cli admin reset-admin-password <nueva-contraseña>
 ```
 
-**Cambiar el dashboard.** El JSON de [`grafana/dashboards`](infra/observability/grafana/dashboards) es el que manda: lo que se edite en Grafana no se guarda. Para cambiarlo: hágalo editable en la configuración del dashboard, haga los cambios, expórtelo (Share → Export → Save to file) y reemplace el JSON. Grafana lo recarga en unos 30 s.
+**Cambiar un dashboard o una alerta.** El JSON de [`grafana/dashboards`](infra/observability/grafana/dashboards) y el YAML de las alertas son los que mandan: lo que se edite en Grafana no se guarda. Para cambiarlo: hágalo editable en la configuración del dashboard, haga los cambios, expórtelo (Share → Export → Save to file) y reemplace el JSON. Grafana recarga los dashboards en unos 30 s; las alertas, al reiniciarlo (`docker compose restart grafana`).
 
 Para detener el stack: `docker compose down` dentro de `infra/observability` (agregue `-v` para borrar también las métricas, los logs y la configuración de Grafana).
 

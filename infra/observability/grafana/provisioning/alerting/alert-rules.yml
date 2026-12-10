@@ -1,0 +1,280 @@
+# Reglas de alerta de Grafana, como código. Se cargan al arrancar y no se pueden editar desde la interfaz.
+# Se ven en Grafana: Alerting > Alert rules (carpeta FleetOps). Por ahora no se envían notificaciones: para
+# recibirlas, agregue un contact point (Discord, correo…) en Alerting > Contact points y asígnelo en la política.
+#
+# Cada regla consulta una métrica (A) y la compara con un umbral (C). «for»: cuánto tiempo debe cumplirse antes de
+# disparar, para no alertar por un pico aislado. noDataState: qué hacer si la consulta no devuelve nada.
+
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: servicio-de-documentos
+    folder: FleetOps
+    interval: 1m
+    rules:
+      - uid: docs-service-down
+        title: Servicio de documentos caído
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, instant: true, expr: 'max(up{job="documents-service"}) or vector(0)' }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: lt, params: [1] } }] }
+        for: 2m
+        noDataState: Alerting
+        execErrState: Error
+        labels: { severity: critical }
+        annotations:
+          summary: Prometheus no puede leer las métricas del servicio hace 2 minutos.
+          description: >-
+            El contenedor documents-service está detenido, reiniciándose o sin responder. Revise
+            «docker compose ps» y «docker compose logs --tail 100 documents-service» en la EC2.
+
+      - uid: docs-5xx-rate
+        title: Muchos errores 5xx
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                (sum(rate(http_server_requests_seconds_count{application="fleetops-document-service",
+                uri!="/health", status=~"5.."}[5m])) or vector(0))
+                / clamp_min(sum(rate(http_server_requests_seconds_count{application="fleetops-document-service",
+                uri!="/health"}[5m])), 1e-9) * 100
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [5] } }] }
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: critical }
+        annotations:
+          summary: Más del 5 % de las respuestas son errores del servidor (5xx) desde hace 5 minutos.
+          description: >-
+            Busque el error en el dashboard «Salud del servicio» (Últimos WARN y ERROR) y siga la petición con su
+            correlation_id.
+
+      - uid: docs-p95-latency
+        title: Servicio lento (p95 > 1 s)
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{
+                application="fleetops-document-service", uri!="/health"}[5m])))
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [1] } }] }
+        for: 10m
+        # Sin tráfico no hay p95: no es un problema
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: El 5 % de las peticiones más lentas tarda más de 1 s desde hace 10 minutos.
+          description: >-
+            Vea «Tiempo de respuesta p95 por endpoint» para encontrar el endpoint lento, y «Conexiones a PostgreSQL»
+            por si las peticiones esperan una conexión.
+
+      - uid: docs-outbox-failed
+        title: Eventos del outbox rechazados por SNS
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'max(fleetops_outbox_events{application="fleetops-document-service", status="failed"})'
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0] } }] }
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: critical }
+        annotations:
+          summary: Hay eventos que SNS rechazó y que no se volverán a enviar.
+          description: >-
+            Los demás microservicios no recibieron esos eventos. Revise outbox_events (status FAILED) y el ERROR del
+            publicador en los logs.
+
+      - uid: docs-outbox-stuck
+        title: Envío de eventos trabado
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'max(fleetops_outbox_oldest_pending_age_seconds{application="fleetops-document-service"})'
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [600] } }] }
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: El evento pendiente más viejo del outbox lleva más de 10 minutos sin publicarse.
+          description: >-
+            Revise la conexión con SNS (credenciales, permisos del tópico) en los logs del servicio. En local se
+            dispara siempre, porque la mensajería está apagada: es esperado.
+
+      - uid: docs-auth-idp-unavailable
+        title: Cognito no responde
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                sum(increase(fleetops_security_auth_failures_total{application="fleetops-document-service",
+                reason="IDP_UNAVAILABLE"}[5m])) or vector(0)
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0] } }] }
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: critical }
+        annotations:
+          summary: El servicio no pudo descargar las claves de Cognito (JWKS) y respondió 503.
+          description: >-
+            Los usuarios no pueden usar /documents. Desde la EC2 pruebe
+            «curl https://cognito-idp.us-east-1.amazonaws.com/<user-pool>/.well-known/jwks.json» (salida a internet,
+            DNS).
+
+      - uid: docs-auth-rejections-spike
+        title: Pico de peticiones rechazadas (401/403)
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                sum(increase(fleetops_security_auth_failures_total{application="fleetops-document-service",
+                reason!="IDP_UNAVAILABLE"}[10m])) or vector(0)
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [20] } }] }
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: Más de 20 peticiones rechazadas por seguridad en 10 minutos.
+          description: >-
+            Puede ser una configuración que no coincide con Cognito (todas con el mismo motivo) o alguien probando
+            tokens. Vea «Rechazos por motivo» y «Últimos rechazos de seguridad» en el dashboard.
+
+  # Revisa los logs de 26 h: con un intervalo más largo, para no consultar Loki cada minuto
+  - orgId: 1
+    name: job-de-vigencia
+    folder: FleetOps
+    interval: 10m
+    rules:
+      - uid: docs-expiration-job-missing
+        title: El job de vigencia no corrió en 26 h
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 93600, to: 0 }
+            datasourceUid: loki
+            model:
+              refId: A
+              queryType: instant
+              expr: >-
+                sum(count_over_time({service="documents-service"} |~ "evaluados [0-9]+|ya fue verificada" [26h]))
+                or vector(0)
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: lt, params: [1] } }] }
+        for: 0s
+        noDataState: Alerting
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: No hay registro de la verificación de vigencia (job de la 01:00) en las últimas 26 horas.
+          description: >-
+            No se están avisando los documentos por vencer. Revise «Última verificación de vigencia» en el dashboard y
+            los logs del servicio alrededor de la 01:00.
+
+  - orgId: 1
+    name: maquina
+    folder: FleetOps
+    interval: 1m
+    rules:
+      - uid: host-disk-full
+        title: Disco casi lleno
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                max(100 * (1 - node_filesystem_avail_bytes{job="node-exporter", mountpoint="/",
+                fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes{job="node-exporter", mountpoint="/",
+                fstype!~"tmpfs|overlay|squashfs"}))
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [85] } }] }
+        for: 10m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: critical }
+        annotations:
+          summary: El disco principal supera el 85 %.
+          description: >-
+            Si se llena, PostgreSQL deja de escribir y el servicio falla. Libere espacio con «docker image prune -a»
+            o baje PROMETHEUS_RETENTION_* / LOKI_RETENTION_PERIOD.
+
+      - uid: host-memory-high
+        title: Memoria RAM casi agotada
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                max(100 * (1 - node_memory_MemAvailable_bytes{job="node-exporter"}
+                / node_memory_MemTotal_bytes{job="node-exporter"}))
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [90] } }] }
+        for: 10m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: La máquina usa más del 90 % de la RAM desde hace 10 minutos.
+          description: >-
+            El sistema puede matar el proceso más grande (normalmente la JVM). Vea el dashboard «Infraestructura».
