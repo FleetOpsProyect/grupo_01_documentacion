@@ -9,8 +9,8 @@ import co.edu.univalle.fleetops.document.service.domain.model.DocumentTypeCode;
 import co.edu.univalle.fleetops.document.service.domain.model.OwnerRef;
 
 /**
- * Un documento recuperó o renovó su vigencia:
- * {@code document_renewed_event} (HU-DOC-04 y HU-DOC-05).
+ * Un documento recuperó o renovó su vigencia, o reemplazó a uno anulado que ya había vencido (O-08):
+ * {@code document_renewed_event} (HU-DOC-01, HU-DOC-02, HU-DOC-04 y HU-DOC-05).
  *
  * @param documentId documento resultante
  * @param previousDocumentId documento anterior

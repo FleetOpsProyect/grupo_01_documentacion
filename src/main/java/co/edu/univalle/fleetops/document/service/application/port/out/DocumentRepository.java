@@ -36,6 +36,13 @@ public interface DocumentRepository {
 	boolean existsActiveByOwnerAndType(OwnerRef owner, DocumentTypeCode documentType);
 
 	/**
+	 * Documentos anulados del propietario y tipo cuya vigencia ya terminó: Vehículos o Conductores pueden conservar
+	 * el bloqueo que causaron, porque la anulación no publica eventos (O-08).
+	 * @param today fecha de negocio
+	 */
+	List<Document> findCancelledExpired(OwnerRef owner, DocumentTypeCode documentType, LocalDate today);
+
+	/**
 	 * Guarda un documento nuevo.
 	 * @throws co.edu.univalle.fleetops.document.service.domain.exception.DomainConflictException si la base de
 	 * datos rechaza el documento por unicidad, por ejemplo con dos registros simultáneos

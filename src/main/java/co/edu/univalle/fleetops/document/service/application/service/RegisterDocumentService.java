@@ -21,6 +21,7 @@ import co.edu.univalle.fleetops.document.service.domain.exception.DomainConflict
 import co.edu.univalle.fleetops.document.service.domain.model.Document;
 import co.edu.univalle.fleetops.document.service.domain.model.DocumentNumber;
 import co.edu.univalle.fleetops.document.service.domain.model.DocumentRegistration;
+import co.edu.univalle.fleetops.document.service.domain.model.DocumentStatus;
 import co.edu.univalle.fleetops.document.service.domain.model.DocumentTypeRules;
 import co.edu.univalle.fleetops.document.service.domain.model.LicenseCategory;
 import co.edu.univalle.fleetops.document.service.domain.model.OwnerRef;
@@ -34,6 +35,9 @@ import co.edu.univalle.fleetops.document.service.domain.service.DocumentStatusCa
  * <p>Orden: reglas del tipo en el agregado, propietario activo en la réplica (422), unicidad del número y de un
  * documento activo por tipo (409), y después persistencia del documento, la auditoría y sus eventos en el outbox.
  * La transacción la aplica un decorador de infraestructura, para que esta clase no dependa de Spring.
+ *
+ * <p>Anular un documento vencido no publica eventos y deja bloqueado al propietario (O-08). Por eso, al registrar uno
+ * que no nace vencido se publica también document_renewed_event por cada anulado de ese tipo que ya venció.
  */
 public final class RegisterDocumentService implements RegisterDocumentUseCase {
 
@@ -87,6 +91,10 @@ public final class RegisterDocumentService implements RegisterDocumentUseCase {
 		checkOwnerIsActive(owner);
 		checkUniqueness(document);
 
+		if (document.status() != DocumentStatus.EXPIRED) {
+			this.documents.findCancelledExpired(owner, document.documentType(), today)
+				.forEach(document::liftBlockOf);
+		}
 		this.documents.save(document);
 		UUID correlationId = this.correlationIds.currentCorrelationId().orElse(null);
 		this.auditLog.recordRegistration(document, correlationId);

@@ -169,6 +169,8 @@ public class DocumentController {
 					- El propietario debe existir y estar activo en la réplica local.
 					- En la misma transacción se guardan el documento, su auditoría y los eventos \
 					`document_registered_event` y, si nace vencido, `document_expired_event`.
+					- Si no nace vencido y el propietario tiene uno anulado de ese tipo que ya venció, también se \
+					guarda `document_renewed_event`, para que Vehículos o Conductores levanten el bloqueo.
 
 					Elija un ejemplo en la lista **Examples**: hay uno por tipo de documento. Cambie `document_number` \
 					para repetir la prueba.""",
@@ -359,7 +361,8 @@ public class DocumentController {
 					- Un documento anulado libera su `document_number`: se puede registrar de nuevo, por \
 					ejemplo con el propietario correcto.
 					- La anulación **no publica ningún evento**: si el documento estaba vencido, Vehículos o \
-					Conductores mantienen el bloqueo (riesgo abierto en el DAS, sección 11).""",
+					Conductores mantienen el bloqueo hasta que se registre otro del mismo tipo que no esté \
+					vencido.""",
 			requestBody = @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true,
 					content = @Content(mediaType = JSON, schema = @Schema(implementation = CancelDocumentRequest.class),
 							examples = @ExampleObject(name = "motivo", value = OpenApiExamples.CANCEL_REQUEST))))

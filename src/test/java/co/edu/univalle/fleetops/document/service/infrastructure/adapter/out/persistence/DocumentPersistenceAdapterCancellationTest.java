@@ -2,6 +2,7 @@ package co.edu.univalle.fleetops.document.service.infrastructure.adapter.out.per
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -15,6 +16,8 @@ import org.springframework.test.util.ReflectionTestUtils;
 import co.edu.univalle.fleetops.document.service.domain.model.Document;
 import co.edu.univalle.fleetops.document.service.domain.model.DocumentStatus;
 import co.edu.univalle.fleetops.document.service.domain.model.DocumentTypeCode;
+import co.edu.univalle.fleetops.document.service.domain.model.OwnerRef;
+import co.edu.univalle.fleetops.document.service.domain.model.OwnerType;
 import co.edu.univalle.fleetops.document.service.infrastructure.adapter.out.persistence.entity.DocumentJpaEntity;
 import co.edu.univalle.fleetops.document.service.infrastructure.adapter.out.persistence.repository.DocumentJpaRepository;
 
@@ -140,6 +143,22 @@ class DocumentPersistenceAdapterCancellationTest {
 
 		verify(this.repository).findById(DOCUMENT_ID);
 		verifyNoMoreInteractions(this.repository);
+	}
+
+	@Test
+	void should_find_the_cancelled_documents_whose_validity_already_ended() {
+		// Arrange
+		LocalDate today = LocalDate.of(2027, 10, 27);
+		given(this.repository.findByOwnerTypeAndOwnerIdAndDocumentTypeAndStatusAndExpirationDateBefore("VEHICLE",
+				OWNER_ID, "SOAT", "CANCELLED", today))
+			.willReturn(List.of(entity()));
+
+		// Act
+		List<Document> result = this.adapter.findCancelledExpired(new OwnerRef(OwnerType.VEHICLE, OWNER_ID),
+				DocumentTypeCode.SOAT, today);
+
+		// Assert
+		assertThat(result).singleElement().extracting(Document::id).isEqualTo(DOCUMENT_ID);
 	}
 
 	private static DocumentJpaEntity entity() {
