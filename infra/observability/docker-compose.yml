@@ -2,6 +2,7 @@
 #   - Prometheus: métricas
 #   - Loki: logs
 #   - Alloy: lleva los logs de Docker a Loki
+#   - node-exporter: CPU, RAM, disco y red de la máquina (la EC2), para el dashboard de infraestructura
 #   - Grafana: dashboards (lo único pensado para abrirse desde afuera)
 # Es independiente del compose del servicio, igual que infra/local-aws. Sirve igual en local y en la EC2.
 #
@@ -75,6 +76,24 @@ services:
       - observability
     restart: unless-stopped
 
+  node-exporter:
+    image: prom/node-exporter:v1.9.1
+    command:
+      # Lee el sistema de archivos y los datos del equipo montados en /host, no los del contenedor
+      - --path.rootfs=/host
+      # Ignora los montajes internos de Docker; deja el disco real
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run|var/lib/docker/.+|var/lib/containerd/.+)($$|/)
+    # Ve los procesos y la red del equipo, no solo los del contenedor
+    pid: host
+    volumes:
+      # Todo el disco del equipo, en solo lectura. Sin «rslave» (lo que sugiere node-exporter) porque Docker
+      # Desktop lo rechaza; para el disco principal no hace falta
+      - /:/host:ro
+    # Sin «ports»: solo Prometheus lo consulta, por la red observability
+    networks:
+      - observability
+    restart: unless-stopped
+
   grafana:
     image: grafana/grafana:12.1.1
     environment:
@@ -91,6 +110,7 @@ services:
     volumes:
       - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
       - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana/provisioning/alerting:/etc/grafana/provisioning/alerting:ro
       - ./grafana/dashboards:/etc/grafana/dashboards:ro
       - grafana-data:/var/lib/grafana
     # Local: 127.0.0.1. EC2: GRAFANA_BIND_ADDRESS=0.0.0.0 y el security group abierto solo al equipo
