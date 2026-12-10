@@ -2,9 +2,33 @@
 
 Microservicio de FleetOps que controla la vigencia del SOAT, la revisión tecnomecánica y la licencia de conducción, verifica que cada vehículo tenga su tarjeta de propiedad y emite alertas **antes** de que un documento venza. Sigue una **arquitectura hexagonal (puertos y adaptadores)**: el núcleo (`domain` y `application`) no conoce Spring, JPA ni AWS, y se comunica con el exterior solo mediante puertos que implementan los adaptadores de `infrastructure`. Tiene base de datos PostgreSQL propia, no llama por HTTP a otros servicios y publica sus eventos con el patrón Outbox hacia AWS SNS + SQS (DAS, secciones 3, 5 y 8).
 
-> **Estado de esta versión:** implementa **HU-DOC-01, HU-DOC-02, HU-DOC-05, HU-DOC-06, HU-DOC-07, HU-DOC-09, HU-DOC-10 y HU-DOC-12**. `GET /documents/validity-check` (HU-DOC-12) lista los vehículos o conductores con toda su documentación obligatoria vigente hasta una fecha. El job de vigencia (HU-DOC-06 y HU-DOC-07) corre a la 01:00 hora de Bogotá y al arrancar: marca EXPIRING\_SOON y guarda `document_expiring_soon_event` en el outbox al alcanzar cada umbral de `ALERT_THRESHOLD_DAYS`, y pasa a EXPIRED los documentos cuya vigencia terminó, con `document_expired_event`. `POST /documents/{id}/renewals` (HU-DOC-05) renueva un documento: crea el nuevo, deja el anterior como REPLACED y guarda `document_renewed_event`. `POST /documents` registra el SOAT, la revisión tecnomecánica y la tarjeta de propiedad de un vehículo, o la licencia de conducción de un conductor, con sus fechas de vigencia; cada registro guarda el documento, su auditoría y sus eventos en el outbox en una sola transacción. Las réplicas de vehículos y conductores se alimentan con los eventos de esos servicios por **AWS SNS + SQS** (HU-DOC-10), según el perfil de Spring: `local` usa un emulador de AWS en Docker (Moto, en [`infra/local-aws`](infra/local-aws)) y `aws` usa AWS real. Sin perfil, el servicio arranca sin AWS, como antes. Con la mensajería activa (`local` o `aws`), el publicador del outbox envía los eventos al tópico SNS `fleetops_document_events` con el Message Attribute `event_type`; sin perfil, esperan en `outbox_events` (PENDING) y se publican en orden cuando se active.
->
-> Referencias: [`context/G01_DAS_Documentos.md`](context/G01_DAS_Documentos.md) (DAS G01 v0.7) y [`docs/G01_Endpoints_Documentacion.xlsx`](docs/G01_Endpoints_Documentacion.xlsx) (contrato de endpoints y hoja «Eventos SNS» con los payloads).
+> **Estado de esta versión:** las 12 historias del backlog (HU-DOC-01 a HU-DOC-12) están implementadas. Lo que falta está en la [sección 8](#8-limitaciones-conocidas-y-próximos-pasos).
+
+| Historia | Endpoint o proceso | Qué hace |
+| :-- | :-- | :-- |
+| HU-DOC-01 y 02 | `POST /documents` | Registra el SOAT, la revisión tecnomecánica o la tarjeta de propiedad de un vehículo, o la licencia de un conductor |
+| HU-DOC-03 | `GET /documents/{id}` y `GET /documents` | Consulta un documento, o los lista por páginas con filtros de propietario, tipo, estado y fecha de vencimiento |
+| HU-DOC-04 | `PATCH /documents/{id}` y `POST /documents/{id}/cancellation` | Corrige un documento, o lo anula con un motivo y sin borrarlo |
+| HU-DOC-05 | `POST /documents/{id}/renewals` | Renueva un documento: crea el nuevo y deja el anterior en REPLACED |
+| HU-DOC-06 y 07 | Job de vigencia, a la 01:00 hora de Bogotá y al arrancar | Avisa al alcanzar cada umbral de `ALERT_THRESHOLD_DAYS` (30, 15, 7 y 1 días) y pasa a EXPIRED lo que venció |
+| HU-DOC-08 | `GET /documents/expiring-soon` | Lista lo que vence en los próximos días, con la placa o el nombre del propietario |
+| HU-DOC-09 | `GET /documents/compliance` | Dice si un vehículo o un conductor cumple hoy con su documentación obligatoria y qué le falta |
+| HU-DOC-10 | Consumidores SQS | Mantienen las copias locales (réplicas) de vehículos y conductores |
+| HU-DOC-11 | `GET /health`, logs JSON, contenedor y CI/CD | Permiten operar el servicio sin depender de otros equipos |
+| HU-DOC-12 | `GET /documents/validity-check` | Lista los vehículos o conductores con toda su documentación obligatoria vigente hasta una fecha |
+
+Cada cambio guarda el documento, su auditoría y sus eventos en una sola transacción. Después, el publicador del outbox envía los eventos al tópico SNS `fleetops_document_events`; si la mensajería está apagada (sin [perfil de Spring](#perfiles-de-spring)) o SNS no responde, esperan en `outbox_events`.
+
+| Evento que publica | Cuándo |
+| :-- | :-- |
+| `document_registered_event` | Se registra un documento |
+| `document_expiring_soon_event` | El job detecta que un documento alcanzó un umbral de aviso |
+| `document_expired_event` | Un documento vence, se registra ya vencido o una corrección lo deja vencido |
+| `document_renewed_event` | Se renueva un documento, una corrección lo saca de EXPIRED o se registra el reemplazo de uno anulado que estaba vencido |
+
+Consume, por colas SQS propias, `vehicle_created_event` y `vehicle_deleted_event` de Vehículos, y `driver_activated_event` y `driver_deactivated_event` de Conductores.
+
+**Referencias:** [DAS G01 v0.14](context/G01_DAS_Documentos.md) · [contrato OpenAPI](docs/openapi.yaml) · [endpoints y eventos](docs/G01_Endpoints_Documentacion.xlsx) · [historias de usuario](docs/G01_Historias_Usuario.xlsx)
 
 ---
 
@@ -42,9 +66,11 @@ curl -i http://localhost:8081/health
 
 Si cambió `SERVICE_HOST_PORT` en `.env`, use ese puerto.
 
-### Flujo de ejemplo (HU-DOC-01 y HU-DOC-02)
+> `.env.example` trae `SPRING_PROFILES_ACTIVE=local`, que espera el [emulador de AWS](#mensajería-en-local-emulador-moto). Sin el emulador el servicio funciona igual, pero el log repite «SQS no está disponible» cada 5 s; si no lo va a usar, deje esa variable vacía.
 
-La semilla trae estos propietarios:
+### Flujo de ejemplo
+
+`.env.example` trae la seguridad apagada (`SECURITY_ENABLED=false`), así que estos ejemplos no piden token. La semilla trae estos propietarios:
 
 | Propietario | owner_id | Estado |
 | :-- | :-- | :-- |
@@ -80,6 +106,27 @@ docker compose exec documents-db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_D
 
 Cada registro deja un `document_registered_event`. Si el documento nace vencido, deja además un `document_expired_event`.
 
+Consultar los documentos del vehículo (HU-DOC-03), lo que vence en el próximo año (HU-DOC-08) y si cumple con lo obligatorio (HU-DOC-09; hasta aquí le falta la tecnomecánica):
+
+```bash
+curl -s "http://localhost:8081/documents?owner_type=VEHICLE&owner_id=01960000-0000-7000-8000-000000000001"
+curl -s "http://localhost:8081/documents/expiring-soon?days=365"
+curl -s "http://localhost:8081/documents/compliance?owner_type=VEHICLE&owner_id=01960000-0000-7000-8000-000000000001"
+```
+
+Renovar el SOAT (HU-DOC-05). Reemplace `<id>` por el `document_id` del SOAT:
+
+```bash
+curl -i -X POST http://localhost:8081/documents/<id>/renewals -H "Content-Type: application/json" -d '{"document_number":"AT-1300-0099-2027","issuing_entity":"Seguros Demo S.A.","issue_date":"2026-12-01","expiration_date":"2028-09-30"}'
+```
+
+Corregir el SOAT nuevo y anularlo (HU-DOC-04), con su `document_id`:
+
+```bash
+curl -i -X PATCH http://localhost:8081/documents/<id> -H "Content-Type: application/json" -d '{"issuing_entity":"Seguros Ejemplo S.A."}'
+curl -i -X POST http://localhost:8081/documents/<id>/cancellation -H "Content-Type: application/json" -d '{"reason":"Registrado con la placa equivocada"}'
+```
+
 Consultar qué vehículos tienen toda su documentación obligatoria vigente hasta una fecha (HU-DOC-12; ABC123 aparece
 cuando tiene SOAT, tecnomecánica y tarjeta de propiedad vigentes):
 
@@ -93,12 +140,16 @@ Respuestas de error esperadas (todas en Problem Details, RFC 9457):
 
 | Caso | Código |
 | :-- | :-- |
-| JSON mal formado, fecha o UUID con formato inválido | 400 |
+| JSON mal formado, fecha o UUID con formato inválido, o un parámetro de consulta ausente o fuera de rango | 400 |
+| Sin token, o con uno inválido (solo con `SECURITY_ENABLED=true`) | 401 |
+| Token válido, pero sin el grupo `FLEET_ADMIN` | 403 |
+| Documento que no existe, o propietario que no existe en `compliance` | 404 |
+| `document_type` + `document_number` repetidos, un segundo documento activo del mismo tipo para el propietario, o corregir, anular o renovar un documento REPLACED o CANCELLED | 409 |
 | Campo obligatorio ausente o con formato inválido (detalle por campo en `detalles`) | 422 |
 | Tipo que no corresponde al propietario, propietario inexistente o dado de baja, `expiration_date` ausente o no permitida, `license_category` ausente o donde no aplica | 422 |
-| `document_type` + `document_number` repetidos, o un segundo documento activo del mismo tipo para el propietario | 409 |
-| `validity-check`: falta `owner_type` o `valid_until`, formato inválido, más de 100 `owner_ids`, `page` o `size` fuera de rango | 400 |
-| `validity-check`: `valid_until` anterior a la fecha actual | 422 |
+| Renovar una tarjeta de propiedad, o con un vencimiento que no es futuro o no es posterior al anterior | 422 |
+| `validity-check` con `valid_until` anterior a la fecha actual | 422 |
+| Base de datos o claves de Cognito no disponibles | 503 |
 
 Para detener: `docker compose down`. Agregue `-v` para borrar también el volumen de la base de datos.
 
@@ -126,7 +177,7 @@ psql -h localhost -p 5434 -U documents_app -d fleetops_documents
 
 ### Documentación de la API (Swagger)
 
-Con el servicio arriba, la documentación viva queda publicada en el mismo puerto de la API (`APP_PORT`, 8081 por defecto):
+Con el servicio arriba, la documentación viva queda publicada en el mismo puerto de la API (`SERVICE_HOST_PORT`, 8081 por defecto):
 
 | Qué | URL |
 | :-- | :-- |
@@ -137,7 +188,7 @@ Con el servicio arriba, la documentación viva queda publicada en el mismo puert
 
 - **Cubre los 10 endpoints**, incluido `GET /health`, con ejemplos de petición y de respuesta para cada caso. Los ejemplos de error son los mensajes reales del servicio.
 - **Probar con datos de ejemplo:** los ejemplos de petición usan los vehículos y conductores de `database/` (`01960000-0000-7000-8000-000000000001` en adelante), así que «Try it out» funciona sin preparar nada. Cambie el `document_number` entre intentos: repetirlo da 409, que también está documentado.
-- **Compartirla:** para quien no tenga el servicio corriendo, entregue `docs/openapi.yaml` (se abre en <https://editor.swagger.io> o se importa en Postman o Insomnia). Es el mismo archivo que se publica en el repositorio de contratos del DAS (sec. 5).
+- **Compartirla:** para quien no tenga el servicio corriendo, entregue `docs/openapi.yaml` (se abre en <https://editor.swagger.io> o se importa en Postman o Insomnia).
 - **Mantenerla al día:** `OpenApiContractTest` falla si cambia un endpoint, un DTO o un ejemplo y `docs/openapi.yaml` no se regeneró. Para actualizarlo tras un cambio intencional:
 
   ```powershell
@@ -174,10 +225,14 @@ Para ejecutar todas las pruebas:
 
 | Tipo | Qué cubre | Necesita |
 | :-- | :-- | :-- |
-| Unitarias del dominio y la aplicación | Value objects, agregado `Document`, regla única de estado (incluido el caso del 20 y 21 de octubre), eventos, `RegisterDocumentService` con todos los puertos simulados | Nada |
+| Unitarias del dominio y la aplicación | Value objects, agregado `Document`, regla única de estado (incluido el caso del 20 y 21 de octubre), eventos y cada caso de uso con sus puertos simulados | Nada |
 | Slice web (`@WebMvcTest`) | 201 + Location, snake_case, `X-Correlation-Id`, 400, 409, 422 con `detalles` | Nada |
+| Seguridad | JWT de Cognito (firma, vencimiento, emisor, app client y grupo), respuestas 401, 403 y 503, y endpoints que no piden token | Nada |
+| Contrato (`OpenApiContractTest`) | `docs/openapi.yaml` coincide con el código | Nada |
 | Unitarias de adaptadores | UUIDv7, correlación por MDC, sobre del outbox sin `document_number`, traducción de restricciones únicas a 409 | Nada |
-| Integración (`DocumentRegistrationIT`) | Flujo REST → PostgreSQL 18.6 real con los scripts de `database/`, `ddl-auto: validate`, outbox, auditoría, 409 y 422 | Docker (si no está disponible, la clase se omite) |
+| Integración (`DocumentRegistrationIT`) | Flujo REST → PostgreSQL 18.6 real con los scripts de `database/`, `ddl-auto: validate`, outbox, auditoría, 409 y 422, y el desbloqueo al reemplazar un documento anulado | Docker |
+| Integración (`DocumentListIT`) | HU-DOC-03 contra PostgreSQL real: listado con y sin rango de vencimiento | Docker |
+| Integración (`ExpiringSoonIT`) | HU-DOC-08 contra PostgreSQL real: horizonte de días, filtros, placa o nombre, orden y paginación | Docker |
 | Unitarias de mensajería | Traducción del sobre (campos desconocidos, -05:00, mensajes inválidos), consumidor SQS con el cliente simulado (borrado solo tras procesar, reintento si SQS cae), validación de `MessagingProperties` | Nada |
 | Unitarias del job de vigencia | `AlertThresholdPolicy` (ADR-DOC-03), `CheckExpirationsService` y `EvaluateDocumentExpirationService` con los puertos simulados, adaptadores de `issued_alerts` y `scheduled_job_runs` (incluida la retoma de una ejecución caída), planificador y configuración | Nada |
 | Integración (`ExpirationCheckIT`) | HU-DOC-06 contra PostgreSQL real: estado, auditoría, outbox con event\_id UUIDv7 no determinista, `issued_alerts`, segunda pasada sin eventos, umbral menor tras una caída, exclusiones y retoma de una ejecución fallida. Con `FLEETOPS_PERFORMANCE_TESTS=true` mide 10.000 documentos (criterio 1) | Docker |
@@ -188,7 +243,7 @@ Para ejecutar todas las pruebas:
 | Integración (`OwnerReplicaSyncIT`) | HU-DOC-10: SNS → SQS (raw delivery y FilterPolicy) → réplica en PostgreSQL → `POST /documents`; repetidos, antiguos, bajas (422) y mensaje inválido a la DLQ tras 3 recepciones, con Moto | Docker |
 | Integración (`ObservabilityIT`) | Las métricas para Prometheus salen solo por el puerto de gestión (`MANAGEMENT_PORT`) y no por el de la API; `GET /health` sigue en el puerto de la API | Docker |
 
-Todas siguen el patrón AAA (Arrange → Act → Assert).
+Todas siguen el patrón AAA (Arrange → Act → Assert). Las de integración se omiten si Docker no está disponible.
 
 Para generar el reporte de cobertura y verificar el mínimo:
 
@@ -214,35 +269,6 @@ docker compose exec -T documents-db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRE
 
 El workflow [`.github/workflows/ci-sonar.yml`](.github/workflows/ci-sonar.yml) ejecuta esos tres pasos y después el análisis de SonarCloud (con el XML de JaCoCo) en cada pull request y en cada push a `develop` y `main`. Publica los reportes de Checkstyle, pruebas y JaCoCo como artefacto `reportes`.
 
-### Escaneo de seguridad con OWASP ZAP
-
-[`security/zap/zap-scan.ps1`](security/zap/zap-scan.ps1) corre ZAP en Docker (imagen `zaproxy/zap-stable`, no hay que instalarlo). Lee el contrato del servicio en `/v3/api-docs`, prueba cada operación con el escaneo pasivo y el activo (inyecciones, XSS, path traversal, errores del servidor, cabeceras) y genera el reporte de hallazgos.
-
-**Requisitos:** Docker en ejecución, el stack local arriba (`docker compose up -d`) y `OPENAPI_ENABLED=true`.
-
-```powershell
-# Con el ID token de un usuario de FLEET_ADMIN: si no está en $env:ZAP_TOKEN, el script lo pide sin mostrarlo
-.\security\zap\zap-scan.ps1 -Label fleet-admin
-
-# Otras variantes
-.\security\zap\zap-scan.ps1 -Label sin-token -NoToken      # comprueba que todo responda 401, salvo validity-check
-.\security\zap\zap-scan.ps1 -Label rapido -Passive          # solo pasivo: no envía ataques
-.\security\zap\zap-scan.ps1 -Label fleet-admin -MaxMinutes 60 -RulesFile .\security\zap\zap-rules.tsv
-```
-
-Cada escaneo deja una carpeta en `security/zap/reports/<fecha>-<etiqueta>/`, que está en `.gitignore`:
-
-| Archivo | Para qué |
-|---|---|
-| `reporte-hallazgos.md` | Reporte en español: resumen por riesgo, detalle de cada hallazgo (URLs, evidencia, CWE y solución) y un bloque «Análisis del equipo» para marcarlo como confirmado, falso positivo, riesgo aceptado o corregido. |
-| `zap-report.html` / `.md` / `.json` | Reportes originales de ZAP. Si se edita la clasificación, el resumen se regenera con `New-ZapReport.ps1 -JsonReport <json>`. |
-
-- **Token:** nunca va en la línea de comandos ni en los reportes. Se pasa a Docker por variable de entorno, y ZAP lo agrega como `Authorization: Bearer ...` solo en las peticiones al servicio. Para un reporte completo, corra el escaneo con un usuario de `FLEET_ADMIN` y otro sin el grupo (debe dar 403).
-- **Sin token real:** para probar solo la API, levante el stack con `SECURITY_ENABLED=false`. Antes, en PowerShell: `$env:SECURITY_ENABLED='false'; docker compose up -d`.
-- **Datos de prueba:** el escaneo activo crea, anula y corrige documentos con datos basura. Al terminar, `docker compose down -v` deja la base limpia.
-- **Alcance:** solo contra el entorno local o uno de pruebas propio. No escanee producción, ni el API Gateway o Cognito (son de otra cuenta), sin la autorización de sus dueños.
-- **Falsos positivos:** después de analizarlos, regístrelos en un archivo de reglas (TSV: `id<TAB>IGNORE`; ZAP genera la plantilla con la opción `-g`) y páselo con `-RulesFile`.
-
 ## 5. Estructura del proyecto
 
 ```
@@ -250,47 +276,51 @@ Cada escaneo deja una carpeta en `security/zap/reports/<fecha>-<etiqueta>/`, que
 ├── build.gradle                 Spring Boot 4.1.1, Java 21, JaCoCo (100 % en el núcleo), Testcontainers, Checkstyle
 ├── config/checkstyle/           Reglas de estilo (tabulaciones al estilo de Spring, imports explícitos)
 ├── Dockerfile                   Multi-stage (JDK → JRE alpine), usuario no root, imágenes con versión fija
-├── docker-compose.yml           PostgreSQL 18.6 que ejecuta database/*.sql al iniciar + servicio; red propia
+├── docker-compose.yml           PostgreSQL 18.6 que ejecuta database/*.sql al iniciar + servicio + Caddy (solo en la EC2)
+├── Caddyfile                    Proxy inverso con HTTPS para la EC2
 ├── .env.example                 Todas las variables documentadas
+├── context/                     DAS y diagrama de arquetipo
 ├── database/                    DDL, semilla de desarrollo y pruebas del esquema
+├── docs/                        Contrato OpenAPI, endpoints y eventos, e historias de usuario
+├── infra/aws/                   Plantilla de CloudFormation (SNS, SQS y rol de la EC2) y guía de despliegue
 ├── infra/local-aws/             Emulador de AWS SNS + SQS (Moto) y script de provisión; compose independiente
-├── infra/observability/         Prometheus, Loki, Alloy y Grafana con el dashboard de salud; compose independiente
-├── security/zap/                Escaneo de seguridad con OWASP ZAP (script y generador del reporte de hallazgos)
-├── docs/                        Contrato de endpoints y eventos (Excel)
+├── infra/observability/         Prometheus, Loki, Alloy, node-exporter y Grafana con dashboards y alertas; compose independiente
 └── src/main/java/co/edu/univalle/fleetops/document/service/
     ├── domain/                              NÚCLEO · Dominio (Java puro)
-    │   ├── model/                           ✔ Aggregate Document · Value Objects DocumentNumber, ValidityPeriod,
+    │   ├── model/                           Aggregate Document · Value Objects DocumentNumber, ValidityPeriod,
     │   │                                      LicenseCategory, OwnerRef · Type Object DocumentTypeRules · enums
-    │   ├── service/                         ✔ DocumentStatusCalculator: regla única de estado (ADR-DOC-01)
-    │   ├── event/                           ✔ DocumentRegistered, DocumentExpired (sealed), sin document_number
-    │   └── exception/                       ✔ BusinessRuleViolation (422), DomainConflict (409), ResourceNotFound (404)
+    │   ├── service/                         DocumentStatusCalculator: regla única de estado (ADR-DOC-01) ·
+    │   │                                      AlertThresholdPolicy: qué umbral avisar (ADR-DOC-03)
+    │   ├── event/                           DocumentRegistered, DocumentExpiringSoon, DocumentExpired y
+    │   │                                      DocumentRenewed (sealed), sin document_number
+    │   └── exception/                       Reglas de negocio (422), conflictos (409) y no encontrado (404)
     ├── application/                         NÚCLEO · Aplicación (sin Spring)
-    │   ├── port/in/                         ✔ RegisterDocumentUseCase, RegisterDocumentCommand, DocumentView,
-    │   │                                      SyncOwnerReplicaUseCase, OwnerReplicaEvent
-    │   ├── port/out/                        ✔ Repositorios de documentos, tipos, réplicas, eventos procesados,
-    │   │                                      auditoría y outbox;
-    │   │                                      BusinessClock, IdGenerator, CorrelationIdProvider
-    │   └── service/                         ✔ RegisterDocumentService, SyncOwnerReplicaService
+    │   ├── port/in/                         Un caso de uso por operación (RegisterDocumentUseCase, RenewDocumentUseCase…)
+    │   │                                      con sus comandos, consultas y vistas
+    │   ├── port/out/                        Repositorios, EventPublisher, BusinessClock, IdGenerator y
+    │   │                                      CorrelationIdProvider
+    │   └── service/                         La implementación de cada caso de uso (RegisterDocumentService…)
     └── infrastructure/                      ADAPTADORES
-        ├── adapter/in/rest/                 ✔ DocumentController (POST /documents, GET /documents/compliance),
-        │                                      ValidityCheckController (GET /documents/validity-check), DTOs,
-        │                                      mapper, CorrelationIdFilter, GlobalExceptionHandler (RFC 9457)
-        ├── adapter/in/messaging/            ✔ SqsOwnerEventConsumer (una cola por productor),
+        ├── adapter/in/rest/                 DocumentController, ExpiringSoonController (/expiring-soon) y
+        │                                      ValidityCheckController (/validity-check), DTOs, mapper,
+        │                                      CorrelationIdFilter y GlobalExceptionHandler (RFC 9457)
+        ├── adapter/in/rest/security/        Validación del JWT de Cognito y respuestas 401, 403 y 503
+        ├── adapter/in/messaging/            SqsOwnerEventConsumer (una cola por productor),
         │                                      OwnerEventMessageMapper (Anti-Corruption Layer)
-        ├── adapter/in/scheduler/            ✔ ExpirationCheckScheduler: 01:00 hora de Bogotá y al arrancar
-        │                                      (HU-DOC-06 y HU-DOC-07)
-        ├── adapter/out/persistence/         ✔ Entidades y repositorios JPA, adaptadores, sobre del outbox
-        ├── adapter/out/messaging/           ✔ SnsEventPublisher: publica el sobre con el Message Attribute
+        ├── adapter/in/scheduler/            ExpirationCheckScheduler (job de vigencia) y OutboxRelay (dispara el
+        │                                      envío de los eventos pendientes)
+        ├── adapter/out/persistence/         Entidades y repositorios JPA, adaptadores, sobre y métricas del outbox
+        ├── adapter/out/messaging/           SnsEventPublisher: publica el sobre con el Message Attribute
         │                                      event_type en fleetops_document_events
-        ├── adapter/out/clock/               ✔ ZonedBusinessClock (America/Bogota)
-        ├── adapter/out/id/                  ✔ UuidV7Generator (RFC 9562)
-        ├── adapter/out/observability/       ✔ MdcCorrelationIdProvider
-        └── config/                          ✔ CoreConfiguration y MessagingConfiguration (Composition Root),
-                                               decoradores transaccionales, DocumentServiceProperties,
-                                               MessagingProperties
+        ├── adapter/out/clock/               ZonedBusinessClock (America/Bogota)
+        ├── adapter/out/id/                  UuidV7Generator (RFC 9562)
+        ├── adapter/out/observability/       MdcCorrelationIdProvider
+        └── config/                          CoreConfiguration y MessagingConfiguration (Composition Root),
+                                               SecurityConfiguration, OpenApiConfiguration, decoradores
+                                               transaccionales y propiedades
 ```
 
-✔ = implementado en esta versión. Cada paquete tiene un `package-info.java` con su rol, sus patrones y su trazabilidad al DAS.
+Casi todos los paquetes tienen un `package-info.java` con su rol, sus patrones y su trazabilidad al DAS.
 
 **Regla de dependencia:** `infrastructure → application → domain`. El dominio no depende de nada.
 
@@ -303,9 +333,11 @@ POST /documents
  → RegisterDocumentService
      → DocumentTypeRepository (catálogo) → Document.register (reglas del tipo, estado con la fecha de Bogotá)
      → OwnerReplicaRepository (propietario activo → 422) → DocumentRepository (unicidad → 409)
-     → DocumentRepository.save · AuditLogRepository (REGISTERED) · OutboxRepository (document_registered_event
-       y, si nace vencido, document_expired_event)
+     → DocumentRepository.save · AuditLogRepository (REGISTERED) · OutboxRepository (document_registered_event;
+       si nace vencido, también document_expired_event; si reemplaza a uno anulado que estaba vencido, también
+       document_renewed_event)
  → COMMIT → 201 Created + Location + documento con status y days_remaining
+ → OutboxRelay, en otro hilo: publica los eventos en SNS (con la mensajería activa)
 ```
 
 ## 6. Decisiones de arquitectura clave (resumen del DAS)
@@ -313,13 +345,16 @@ POST /documents
 | ADR | Decisión |
 | :-- | :-- |
 | ADR-DOC-01 | El estado (VALID / EXPIRING_SOON / EXPIRED) se calcula solo por fecha y días restantes; es una regla única compartida |
-| ADR-DOC-04 / 11 | Un solo documento activo por propietario y tipo (índice único parcial en la base de datos) |
+| ADR-DOC-02 | Job diario a la 01:00 hora de Bogotá, con recuperación al arrancar; las restricciones únicas de la base de datos impiden repetir avisos |
+| ADR-DOC-03 | Si un documento alcanza varios umbrales sin avisar, se publica solo el menor |
+| ADR-DOC-04 | La renovación crea un documento nuevo, enlazado con `previous_document_id`, y deja el anterior en REPLACED, en una sola transacción |
 | ADR-DOC-05 | Patrón Outbox: el evento se guarda en la misma transacción que el cambio y el relevo lo publica en SNS («al menos una vez») |
 | ADR-DOC-06 | Réplicas locales de vehículos y conductores con `is_active`; sin HTTP a otros servicios |
 | ADR-DOC-07 | Una sola categoría por licencia |
 | ADR-DOC-08 | Anulación lógica; la base de datos prohíbe el borrado físico |
 | ADR-DOC-09 | Umbrales configurables por `ALERT_THRESHOLD_DAYS`, validados al arrancar |
 | ADR-DOC-10 | Las reglas por tipo de documento viven en `document_types` (Type Object) |
+| ADR-DOC-11 | Un solo documento activo por propietario y tipo (índice único parcial en la base de datos) |
 | ADR-DOC-12 / 14 | Broker AWS SNS + SQS (tópico `fleetops_document_events`, Message Attribute `event_type`). Se consume desde HU-DOC-10 y se publica desde el outbox |
 | ADR-DOC-13 | La fecha de negocio se calcula en America/Bogota |
 | ADR-DOC-15 | Desarrollo local con el emulador Moto (no LocalStack) y perfiles de Spring `local` / `aws` |
@@ -421,7 +456,7 @@ Moto guarda todo en memoria: si lo detiene, el siguiente `docker compose up -d` 
 
 4. **Variables del servidor.** En `/opt/fleetops/documents/.env` agregue `SPRING_PROFILES_ACTIVE=aws`, `AWS_REGION`, `MESSAGING_WAIT_TIME_SECONDS=20`, `MESSAGING_MAX_MESSAGES=10`, `MESSAGING_RETRY_DELAY=5s` y `MESSAGING_DOCUMENT_TOPIC_ARN` (el ARN que imprime `provision.sh`). Al activarlo, el relevo publica en orden ascendente los eventos acumulados mientras el servicio corrió sin mensajería (decisión D-4); revise antes cuántos hay con `SELECT count(*) FROM document.outbox_events WHERE status = 'PENDING'`. No defina `MESSAGING_ENDPOINT` ni claves. Mientras no las agregue, el despliegue sigue sin mensajería.
 5. **Metadatos de la instancia.** El servicio corre en un contenedor con red bridge: para que el SDK obtenga las credenciales del rol por IMDSv2, el límite de saltos de la instancia debe ser 2 (`aws ec2 modify-instance-metadata-options --instance-id <id> --http-put-response-hop-limit 2 --http-tokens required`).
-6. **Recomendado.** Una alarma de CloudWatch cuando `ApproximateNumberOfMessagesVisible` de cada DLQ sea mayor que 0, para enterarse de los mensajes que fallan. Si la política del equipo lo pide, cambie SSE-SQS por una llave KMS administrada por el cliente (y permita a SNS usarla). Para el outbox: una alarma sobre la métrica `fleetops.outbox.oldest.pending.age` cuando se exporten las métricas, y revisar los eventos en FAILED (`SELECT event_id, last_error FROM document.outbox_events WHERE status = 'FAILED'`); para reintentarlos, volver a `PENDING`.
+6. **Vigilancia.** La plantilla de CloudFormation crea una alarma de CloudWatch por cada DLQ; si usó el script, créela usted (`ApproximateNumberOfMessagesVisible` mayor que 0). Para el outbox, Grafana ya alerta si SNS rechaza un evento o si el envío se traba (ver [Observabilidad](#observabilidad-prometheus-loki-y-grafana)). Los eventos rechazados quedan en FAILED (`SELECT event_id, last_error FROM document.outbox_events WHERE status = 'FAILED'`); para reintentarlos, vuélvalos a `PENDING`. Si la política del equipo lo pide, cambie SSE-SQS por una llave KMS administrada por el cliente (y permita a SNS usarla).
 
 ### Observabilidad (Prometheus, Loki y Grafana)
 
@@ -495,7 +530,7 @@ Para detener el stack: `docker compose down` dentro de `infra/observability` (ag
 
 **En la EC2.** El deploy (`deploy.yml`) levanta el stack solo, después de comprobar que el servicio está sano. Si falta el `.env` de la EC2 o el stack falla, el deploy solo escribe un aviso: el servicio se despliega igual.
 
-Grafana queda en `http://<IP pública de la EC2>:3000`. La IP cambia cada vez que se enciende la instancia, y con la instancia detenida no hay Grafana. Si el `.env` se creó después de un deploy, vuelva a correrlo desde GitHub: **Actions → Deploy documents-service to EC2 → Run workflow**.
+Grafana queda en `http://<IP pública de la EC2>:3000`. Con una Elastic IP la dirección no cambia; sin ella, cambia cada vez que se enciende la instancia. Con la instancia detenida no hay Grafana. Si el `.env` se creó después de un deploy, vuelva a correrlo desde GitHub: **Actions → Deploy documents-service to EC2 → Run workflow**.
 
 ### Exposición a internet con HTTPS (Caddy)
 
@@ -568,26 +603,27 @@ Con la seguridad activa y sin `COGNITO_ISSUER_URI` o `COGNITO_CLIENT_IDS`, el se
 ## 8. Limitaciones conocidas y próximos pasos
 
 **Limitaciones de esta versión**
-- `Location` apunta a `GET /documents/{id}`, pero ese endpoint (HU-DOC-03) todavía no existe y responde 404.
-- Los eventos propios quedan en `outbox_events` como PENDING: el publicador SNS del outbox todavía no existe.
-- Vehículos confirmó sus eventos el 15-11-2026: Message Attribute `vehicle_created_event` y `vehicle_deleted_event`. Ambos usan el sobre estándar (`event_id`, `event_type`, `occurred_at`, `source`, `correlation_id`, `data`); el consumidor toma el tipo del Message Attribute y el instante de `occurred_at` (verificado con mensajes reales en AWS el 06-12-2026). `driver_deactivated_event` sigue siendo un SUPUESTO (P-04).
-- Al eliminar un vehículo, sus documentos se conservan pero ya no requieren seguimiento: el job de vigencia (HU-DOC-06 y HU-DOC-07) los omite.
+- Anular un documento EXPIRED no publica ningún evento: el bloqueo en Vehículos o Conductores se levanta al registrar otro del mismo tipo que no esté vencido. Si el nuevo también nace vencido, en Vehículos el bloqueo del anulado permanece aunque después se renueve.
+- Conductores todavía no publica un evento de baja (`driver_deactivated_event` es un SUPUESTO, P-04): si da de baja a un conductor, en la réplica sigue activo. Tampoco se consumen las actualizaciones, así que la réplica no se entera si cambia una placa o un nombre.
 - Una baja que llega antes que el alta de la misma entidad se registra como procesada sin efecto (no hay fila que desactivar); si después llega el alta, la entidad queda activa. Se resuelve cuando los productores garanticen el orden o publiquen el estado completo.
-- `docker-compose.yml` monta `database/document_seed_dev.sql` también en el servidor (`deploy.yml` usa el mismo compose). Con las réplicas ya alimentadas por eventos, conviene sacar la semilla del compose de producción.
-- Sin migraciones: los scripts de `database/` solo corren cuando el volumen de PostgreSQL está vacío. Un cambio de esquema exige recrear la base.
+- Al eliminar un vehículo, sus documentos se conservan pero ya no requieren seguimiento: el job de vigencia (HU-DOC-06 y HU-DOC-07) los omite.
 - Autorización por un solo grupo (`FLEET_ADMIN`) para todas las operaciones, salvo `GET /documents/validity-check`. Los roles finos por operación siguen por definir (DAS sec. 12, punto 15). La validación del JWT es local: un token revocado se acepta hasta que vence.
+- Todo corre en una sola EC2, incluida la base de datos: si la instancia se detiene, el servicio no responde.
+- Sin migraciones: los scripts de `database/` solo corren cuando el volumen de PostgreSQL está vacío. Un cambio de esquema exige recrear la base.
+- `docker-compose.yml` monta `database/document_seed_dev.sql` también en el servidor (`deploy.yml` usa el mismo compose). Con las réplicas ya alimentadas por eventos, conviene sacar la semilla del compose de producción.
+- Las alertas de Grafana solo se ven en Grafana: todavía no se envían a ningún canal.
 
 **Puntos abiertos del DAS (sección 12)**
-- #1: `previous_document_id` en `document_renewed_event`; el equipo lo lleva al catálogo `fleetops-contracts`.
+- #1: `previous_document_id` en `document_renewed_event`; el servicio ya lo envía y falta agregarlo al catálogo `fleetops-contracts`.
 - #6: documento obligatorio ausente / Asignaciones.
 - #9: reemplazo de la tarjeta de propiedad.
 - #14: archivo digital.
 - #15: roles y carga inicial.
-- Riesgo residual: anular un documento EXPIRED no publica evento; el bloqueo se levanta al registrar otro del mismo tipo que no esté vencido. Si el nuevo también nace vencido, en Vehículos el bloqueo del anulado permanece aunque después se renueve.
+- #19: retención de `outbox_events`.
 
-**Próximos pasos sugeridos** (orden del DAS sec. 13)
-1. HU-DOC-03: `GET /documents/{id}` y `GET /documents` (con el rango de vencimiento).
-2. Exportar las métricas del outbox (por ejemplo, a CloudWatch) y definir la retención de `outbox_events` (punto abierto 19).
-3. HU-DOC-04 (corrección y anulación), HU-DOC-08/09 y `validity-check`.
-4. Migraciones versionadas del esquema cuando se estabilice.
-5. Pipeline CI/CD y OpenAPI en `fleetops-contracts` (HU-DOC-11).
+**Próximos pasos sugeridos**
+1. Migraciones versionadas del esquema, y sacar la semilla de desarrollo del compose de producción.
+2. Un contact point en Grafana para recibir las alertas.
+3. Roles por operación (punto abierto 15).
+4. Publicar [`docs/openapi.yaml`](docs/openapi.yaml) en `fleetops-contracts` cuando exista ese repositorio (HU-DOC-11, criterio 7).
+5. Definir la retención de `outbox_events` (punto abierto 19).
