@@ -13,6 +13,11 @@ scrape_configs:
     static_configs:
       - targets: ["documents-service:8082"]
 
+  # La máquina (CPU, RAM, disco, red), por la red observability. En local es la máquina virtual de Docker Desktop
+  - job_name: node-exporter
+    static_configs:
+      - targets: ["node-exporter:9100"]
+
   # El propio Prometheus, para saber si está sano
   - job_name: prometheus
     static_configs:

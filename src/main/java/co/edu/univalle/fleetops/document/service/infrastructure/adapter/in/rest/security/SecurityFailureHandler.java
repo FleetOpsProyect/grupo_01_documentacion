@@ -63,6 +63,11 @@ public final class SecurityFailureHandler
 		this.requiredGroup = requiredGroup;
 		this.jwkSetUri = jwkSetUri;
 		this.meterRegistry = meterRegistry;
+		// Todos los motivos arrancan en 0: así Prometheus cuenta también el primer rechazo de cada uno
+		// (increase() necesita una muestra anterior) y el dashboard muestra 0 en vez de «sin datos»
+		for (AuthFailureReason reason : AuthFailureReason.values()) {
+			counter(reason);
+		}
 	}
 
 	/**
@@ -152,11 +157,14 @@ public final class SecurityFailureHandler
 	}
 
 	private void count(AuthFailureReason reason) {
-		Counter.builder(METRIC)
+		counter(reason).increment();
+	}
+
+	private Counter counter(AuthFailureReason reason) {
+		return Counter.builder(METRIC)
 			.description("Peticiones rechazadas por la seguridad de la API, por motivo")
 			.tag("reason", reason.name())
-			.register(this.meterRegistry)
-			.increment();
+			.register(this.meterRegistry);
 	}
 
 	private static void write(HttpServletRequest request, HttpServletResponse response, HttpStatus status,
