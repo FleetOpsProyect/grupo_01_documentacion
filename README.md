@@ -269,35 +269,6 @@ docker compose exec -T documents-db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRE
 
 El workflow [`.github/workflows/ci-sonar.yml`](.github/workflows/ci-sonar.yml) ejecuta esos tres pasos y después el análisis de SonarCloud (con el XML de JaCoCo) en cada pull request y en cada push a `develop` y `main`. Publica los reportes de Checkstyle, pruebas y JaCoCo como artefacto `reportes`.
 
-### Escaneo de seguridad con OWASP ZAP
-
-[`security/zap/zap-scan.ps1`](security/zap/zap-scan.ps1) corre ZAP en Docker (imagen `zaproxy/zap-stable`, no hay que instalarlo). Lee el contrato del servicio en `/v3/api-docs`, prueba cada operación con el escaneo pasivo y el activo (inyecciones, XSS, path traversal, errores del servidor, cabeceras) y genera el reporte de hallazgos.
-
-**Requisitos:** Docker en ejecución, el stack local arriba (`docker compose up -d`) y `OPENAPI_ENABLED=true`.
-
-```powershell
-# Con el ID token de un usuario de FLEET_ADMIN: si no está en $env:ZAP_TOKEN, el script lo pide sin mostrarlo
-.\security\zap\zap-scan.ps1 -Label fleet-admin
-
-# Otras variantes
-.\security\zap\zap-scan.ps1 -Label sin-token -NoToken      # comprueba que todo responda 401, salvo validity-check
-.\security\zap\zap-scan.ps1 -Label rapido -Passive          # solo pasivo: no envía ataques
-.\security\zap\zap-scan.ps1 -Label fleet-admin -MaxMinutes 60 -RulesFile .\security\zap\zap-rules.tsv
-```
-
-Cada escaneo deja una carpeta en `security/zap/reports/<fecha>-<etiqueta>/`, que está en `.gitignore`:
-
-| Archivo | Para qué |
-|---|---|
-| `reporte-hallazgos.md` | Reporte en español: resumen por riesgo, detalle de cada hallazgo (URLs, evidencia, CWE y solución) y un bloque «Análisis del equipo» para marcarlo como confirmado, falso positivo, riesgo aceptado o corregido. |
-| `zap-report.html` / `.md` / `.json` | Reportes originales de ZAP. Si se edita la clasificación, el resumen se regenera con `New-ZapReport.ps1 -JsonReport <json>`. |
-
-- **Token:** nunca va en la línea de comandos ni en los reportes. Se pasa a Docker por variable de entorno, y ZAP lo agrega como `Authorization: Bearer ...` solo en las peticiones al servicio. Para un reporte completo, corra el escaneo con un usuario de `FLEET_ADMIN` y otro sin el grupo (debe dar 403).
-- **Sin token real:** para probar solo la API, levante el stack con `SECURITY_ENABLED=false`. Antes, en PowerShell: `$env:SECURITY_ENABLED='false'; docker compose up -d`.
-- **Datos de prueba:** el escaneo activo crea, anula y corrige documentos con datos basura. Al terminar, `docker compose down -v` deja la base limpia.
-- **Alcance:** solo contra el entorno local o uno de pruebas propio. No escanee producción, ni el API Gateway o Cognito (son de otra cuenta), sin la autorización de sus dueños.
-- **Falsos positivos:** después de analizarlos, regístrelos en un archivo de reglas (TSV: `id<TAB>IGNORE`; ZAP genera la plantilla con la opción `-g`) y páselo con `-RulesFile`.
-
 ## 5. Estructura del proyecto
 
 ```
@@ -314,7 +285,6 @@ Cada escaneo deja una carpeta en `security/zap/reports/<fecha>-<etiqueta>/`, que
 ├── infra/aws/                   Plantilla de CloudFormation (SNS, SQS y rol de la EC2) y guía de despliegue
 ├── infra/local-aws/             Emulador de AWS SNS + SQS (Moto) y script de provisión; compose independiente
 ├── infra/observability/         Prometheus, Loki, Alloy, node-exporter y Grafana con dashboards y alertas; compose independiente
-├── security/zap/                Escaneo de seguridad con OWASP ZAP (script y generador del reporte de hallazgos)
 └── src/main/java/co/edu/univalle/fleetops/document/service/
     ├── domain/                              NÚCLEO · Dominio (Java puro)
     │   ├── model/                           Aggregate Document · Value Objects DocumentNumber, ValidityPeriod,
