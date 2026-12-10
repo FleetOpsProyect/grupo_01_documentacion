@@ -66,9 +66,11 @@ curl -i http://localhost:8081/health
 
 Si cambió `SERVICE_HOST_PORT` en `.env`, use ese puerto.
 
-### Flujo de ejemplo (HU-DOC-01 y HU-DOC-02)
+> `.env.example` trae `SPRING_PROFILES_ACTIVE=local`, que espera el [emulador de AWS](#mensajería-en-local-emulador-moto). Sin el emulador el servicio funciona igual, pero el log repite «SQS no está disponible» cada 5 s; si no lo va a usar, deje esa variable vacía.
 
-La semilla trae estos propietarios:
+### Flujo de ejemplo
+
+`.env.example` trae la seguridad apagada (`SECURITY_ENABLED=false`), así que estos ejemplos no piden token. La semilla trae estos propietarios:
 
 | Propietario | owner_id | Estado |
 | :-- | :-- | :-- |
@@ -104,6 +106,27 @@ docker compose exec documents-db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_D
 
 Cada registro deja un `document_registered_event`. Si el documento nace vencido, deja además un `document_expired_event`.
 
+Consultar los documentos del vehículo (HU-DOC-03), lo que vence en el próximo año (HU-DOC-08) y si cumple con lo obligatorio (HU-DOC-09; hasta aquí le falta la tecnomecánica):
+
+```bash
+curl -s "http://localhost:8081/documents?owner_type=VEHICLE&owner_id=01960000-0000-7000-8000-000000000001"
+curl -s "http://localhost:8081/documents/expiring-soon?days=365"
+curl -s "http://localhost:8081/documents/compliance?owner_type=VEHICLE&owner_id=01960000-0000-7000-8000-000000000001"
+```
+
+Renovar el SOAT (HU-DOC-05). Reemplace `<id>` por el `document_id` del SOAT:
+
+```bash
+curl -i -X POST http://localhost:8081/documents/<id>/renewals -H "Content-Type: application/json" -d '{"document_number":"AT-1300-0099-2027","issuing_entity":"Seguros Demo S.A.","issue_date":"2026-12-01","expiration_date":"2028-09-30"}'
+```
+
+Corregir el SOAT nuevo y anularlo (HU-DOC-04), con su `document_id`:
+
+```bash
+curl -i -X PATCH http://localhost:8081/documents/<id> -H "Content-Type: application/json" -d '{"issuing_entity":"Seguros Ejemplo S.A."}'
+curl -i -X POST http://localhost:8081/documents/<id>/cancellation -H "Content-Type: application/json" -d '{"reason":"Registrado con la placa equivocada"}'
+```
+
 Consultar qué vehículos tienen toda su documentación obligatoria vigente hasta una fecha (HU-DOC-12; ABC123 aparece
 cuando tiene SOAT, tecnomecánica y tarjeta de propiedad vigentes):
 
@@ -117,12 +140,16 @@ Respuestas de error esperadas (todas en Problem Details, RFC 9457):
 
 | Caso | Código |
 | :-- | :-- |
-| JSON mal formado, fecha o UUID con formato inválido | 400 |
+| JSON mal formado, fecha o UUID con formato inválido, o un parámetro de consulta ausente o fuera de rango | 400 |
+| Sin token, o con uno inválido (solo con `SECURITY_ENABLED=true`) | 401 |
+| Token válido, pero sin el grupo `FLEET_ADMIN` | 403 |
+| Documento que no existe, o propietario que no existe en `compliance` | 404 |
+| `document_type` + `document_number` repetidos, un segundo documento activo del mismo tipo para el propietario, o corregir, anular o renovar un documento REPLACED o CANCELLED | 409 |
 | Campo obligatorio ausente o con formato inválido (detalle por campo en `detalles`) | 422 |
 | Tipo que no corresponde al propietario, propietario inexistente o dado de baja, `expiration_date` ausente o no permitida, `license_category` ausente o donde no aplica | 422 |
-| `document_type` + `document_number` repetidos, o un segundo documento activo del mismo tipo para el propietario | 409 |
-| `validity-check`: falta `owner_type` o `valid_until`, formato inválido, más de 100 `owner_ids`, `page` o `size` fuera de rango | 400 |
-| `validity-check`: `valid_until` anterior a la fecha actual | 422 |
+| Renovar una tarjeta de propiedad, o con un vencimiento que no es futuro o no es posterior al anterior | 422 |
+| `validity-check` con `valid_until` anterior a la fecha actual | 422 |
+| Base de datos o claves de Cognito no disponibles | 503 |
 
 Para detener: `docker compose down`. Agregue `-v` para borrar también el volumen de la base de datos.
 
@@ -150,7 +177,7 @@ psql -h localhost -p 5434 -U documents_app -d fleetops_documents
 
 ### Documentación de la API (Swagger)
 
-Con el servicio arriba, la documentación viva queda publicada en el mismo puerto de la API (`APP_PORT`, 8081 por defecto):
+Con el servicio arriba, la documentación viva queda publicada en el mismo puerto de la API (`SERVICE_HOST_PORT`, 8081 por defecto):
 
 | Qué | URL |
 | :-- | :-- |
@@ -161,7 +188,7 @@ Con el servicio arriba, la documentación viva queda publicada en el mismo puert
 
 - **Cubre los 10 endpoints**, incluido `GET /health`, con ejemplos de petición y de respuesta para cada caso. Los ejemplos de error son los mensajes reales del servicio.
 - **Probar con datos de ejemplo:** los ejemplos de petición usan los vehículos y conductores de `database/` (`01960000-0000-7000-8000-000000000001` en adelante), así que «Try it out» funciona sin preparar nada. Cambie el `document_number` entre intentos: repetirlo da 409, que también está documentado.
-- **Compartirla:** para quien no tenga el servicio corriendo, entregue `docs/openapi.yaml` (se abre en <https://editor.swagger.io> o se importa en Postman o Insomnia). Es el mismo archivo que se publica en el repositorio de contratos del DAS (sec. 5).
+- **Compartirla:** para quien no tenga el servicio corriendo, entregue `docs/openapi.yaml` (se abre en <https://editor.swagger.io> o se importa en Postman o Insomnia).
 - **Mantenerla al día:** `OpenApiContractTest` falla si cambia un endpoint, un DTO o un ejemplo y `docs/openapi.yaml` no se regeneró. Para actualizarlo tras un cambio intencional:
 
   ```powershell
