@@ -14,7 +14,9 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import co.edu.univalle.fleetops.document.service.domain.event.DocumentExpired;
 import co.edu.univalle.fleetops.document.service.domain.event.DocumentRegistered;
+import co.edu.univalle.fleetops.document.service.domain.event.DocumentRenewed;
 import co.edu.univalle.fleetops.document.service.domain.event.DomainEvent;
+import co.edu.univalle.fleetops.document.service.domain.event.RenewalOrigin;
 import co.edu.univalle.fleetops.document.service.domain.exception.BusinessRuleViolationException;
 import co.edu.univalle.fleetops.document.service.domain.exception.InvalidCancellationReasonException;
 import co.edu.univalle.fleetops.document.service.domain.exception.DomainConflictException;
@@ -104,6 +106,31 @@ class DocumentTest {
 			// Assert
 			assertThat(document.status()).isEqualTo(DocumentStatus.EXPIRING_SOON);
 			assertThat(document.pullDomainEvents()).singleElement().isInstanceOf(DocumentRegistered.class);
+		}
+
+		@Test
+		void should_emit_document_renewed_for_the_cancelled_document_whose_block_it_lifts() {
+			// Arrange
+			UUID cancelledId = UUID.fromString("019a1111-8b1c-7d2a-9e3f-1a2b3c4d5e6f");
+			LocalDate yesterday = TODAY.minusDays(1);
+			Document cancelled = Document.reconstitute(new DocumentRegistration(cancelledId, VEHICLE,
+					new DocumentNumber("AT-ANULADO"), "Seguros Demo S.A.",
+					new ValidityPeriod(yesterday.minusYears(1), yesterday), null), DocumentTypeCode.SOAT,
+					DocumentStatus.CANCELLED, NOW, NOW, null, "Registrado por error", NOW);
+			LocalDate expiration = LocalDate.of(2027, 9, 30);
+			Document document = Document.register(registration(VEHICLE, expiration, null), SOAT,
+					DocumentTest.this.calculator, TODAY, NOW);
+
+			// Act
+			document.liftBlockOf(cancelled);
+
+			// Assert (O-08)
+			List<DomainEvent> events = document.pullDomainEvents();
+			assertThat(events).hasSize(2);
+			assertThat(events.get(0)).isInstanceOf(DocumentRegistered.class);
+			assertThat(events.get(1)).isEqualTo(new DocumentRenewed(DOCUMENT_ID, cancelledId, RenewalOrigin.RENEWAL,
+					DocumentTypeCode.SOAT, VEHICLE, yesterday, expiration, NOW));
+			assertThat(cancelled.pullDomainEvents()).isEmpty();
 		}
 
 		@Test

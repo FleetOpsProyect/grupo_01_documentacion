@@ -583,7 +583,7 @@ Con la seguridad activa y sin `COGNITO_ISSUER_URI` o `COGNITO_CLIENT_IDS`, el se
 - #9: reemplazo de la tarjeta de propiedad.
 - #14: archivo digital.
 - #15: roles y carga inicial.
-- Riesgo abierto: anular un documento EXPIRED no publica evento, así que el bloqueo permanece.
+- Riesgo residual: anular un documento EXPIRED no publica evento; el bloqueo se levanta al registrar otro del mismo tipo que no esté vencido. Si el nuevo también nace vencido, en Vehículos el bloqueo del anulado permanece aunque después se renueve.
 
 **Próximos pasos sugeridos** (orden del DAS sec. 13)
 1. HU-DOC-03: `GET /documents/{id}` y `GET /documents` (con el rango de vencimiento).
