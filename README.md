@@ -225,10 +225,14 @@ Para ejecutar todas las pruebas:
 
 | Tipo | Qué cubre | Necesita |
 | :-- | :-- | :-- |
-| Unitarias del dominio y la aplicación | Value objects, agregado `Document`, regla única de estado (incluido el caso del 20 y 21 de octubre), eventos, `RegisterDocumentService` con todos los puertos simulados | Nada |
+| Unitarias del dominio y la aplicación | Value objects, agregado `Document`, regla única de estado (incluido el caso del 20 y 21 de octubre), eventos y cada caso de uso con sus puertos simulados | Nada |
 | Slice web (`@WebMvcTest`) | 201 + Location, snake_case, `X-Correlation-Id`, 400, 409, 422 con `detalles` | Nada |
+| Seguridad | JWT de Cognito (firma, vencimiento, emisor, app client y grupo), respuestas 401, 403 y 503, y endpoints que no piden token | Nada |
+| Contrato (`OpenApiContractTest`) | `docs/openapi.yaml` coincide con el código | Nada |
 | Unitarias de adaptadores | UUIDv7, correlación por MDC, sobre del outbox sin `document_number`, traducción de restricciones únicas a 409 | Nada |
-| Integración (`DocumentRegistrationIT`) | Flujo REST → PostgreSQL 18.6 real con los scripts de `database/`, `ddl-auto: validate`, outbox, auditoría, 409 y 422 | Docker (si no está disponible, la clase se omite) |
+| Integración (`DocumentRegistrationIT`) | Flujo REST → PostgreSQL 18.6 real con los scripts de `database/`, `ddl-auto: validate`, outbox, auditoría, 409 y 422, y el desbloqueo al reemplazar un documento anulado | Docker |
+| Integración (`DocumentListIT`) | HU-DOC-03 contra PostgreSQL real: listado con y sin rango de vencimiento | Docker |
+| Integración (`ExpiringSoonIT`) | HU-DOC-08 contra PostgreSQL real: horizonte de días, filtros, placa o nombre, orden y paginación | Docker |
 | Unitarias de mensajería | Traducción del sobre (campos desconocidos, -05:00, mensajes inválidos), consumidor SQS con el cliente simulado (borrado solo tras procesar, reintento si SQS cae), validación de `MessagingProperties` | Nada |
 | Unitarias del job de vigencia | `AlertThresholdPolicy` (ADR-DOC-03), `CheckExpirationsService` y `EvaluateDocumentExpirationService` con los puertos simulados, adaptadores de `issued_alerts` y `scheduled_job_runs` (incluida la retoma de una ejecución caída), planificador y configuración | Nada |
 | Integración (`ExpirationCheckIT`) | HU-DOC-06 contra PostgreSQL real: estado, auditoría, outbox con event\_id UUIDv7 no determinista, `issued_alerts`, segunda pasada sin eventos, umbral menor tras una caída, exclusiones y retoma de una ejecución fallida. Con `FLEETOPS_PERFORMANCE_TESTS=true` mide 10.000 documentos (criterio 1) | Docker |
@@ -239,7 +243,7 @@ Para ejecutar todas las pruebas:
 | Integración (`OwnerReplicaSyncIT`) | HU-DOC-10: SNS → SQS (raw delivery y FilterPolicy) → réplica en PostgreSQL → `POST /documents`; repetidos, antiguos, bajas (422) y mensaje inválido a la DLQ tras 3 recepciones, con Moto | Docker |
 | Integración (`ObservabilityIT`) | Las métricas para Prometheus salen solo por el puerto de gestión (`MANAGEMENT_PORT`) y no por el de la API; `GET /health` sigue en el puerto de la API | Docker |
 
-Todas siguen el patrón AAA (Arrange → Act → Assert).
+Todas siguen el patrón AAA (Arrange → Act → Assert). Las de integración se omiten si Docker no está disponible.
 
 Para generar el reporte de cobertura y verificar el mínimo:
 
@@ -301,47 +305,52 @@ Cada escaneo deja una carpeta en `security/zap/reports/<fecha>-<etiqueta>/`, que
 ├── build.gradle                 Spring Boot 4.1.1, Java 21, JaCoCo (100 % en el núcleo), Testcontainers, Checkstyle
 ├── config/checkstyle/           Reglas de estilo (tabulaciones al estilo de Spring, imports explícitos)
 ├── Dockerfile                   Multi-stage (JDK → JRE alpine), usuario no root, imágenes con versión fija
-├── docker-compose.yml           PostgreSQL 18.6 que ejecuta database/*.sql al iniciar + servicio; red propia
+├── docker-compose.yml           PostgreSQL 18.6 que ejecuta database/*.sql al iniciar + servicio + Caddy (solo en la EC2)
+├── Caddyfile                    Proxy inverso con HTTPS para la EC2
 ├── .env.example                 Todas las variables documentadas
+├── context/                     DAS y diagrama de arquetipo
 ├── database/                    DDL, semilla de desarrollo y pruebas del esquema
+├── docs/                        Contrato OpenAPI, endpoints y eventos, e historias de usuario
+├── infra/aws/                   Plantilla de CloudFormation (SNS, SQS y rol de la EC2) y guía de despliegue
 ├── infra/local-aws/             Emulador de AWS SNS + SQS (Moto) y script de provisión; compose independiente
-├── infra/observability/         Prometheus, Loki, Alloy y Grafana con el dashboard de salud; compose independiente
+├── infra/observability/         Prometheus, Loki, Alloy, node-exporter y Grafana con dashboards y alertas; compose independiente
 ├── security/zap/                Escaneo de seguridad con OWASP ZAP (script y generador del reporte de hallazgos)
-├── docs/                        Contrato de endpoints y eventos (Excel)
 └── src/main/java/co/edu/univalle/fleetops/document/service/
     ├── domain/                              NÚCLEO · Dominio (Java puro)
-    │   ├── model/                           ✔ Aggregate Document · Value Objects DocumentNumber, ValidityPeriod,
+    │   ├── model/                           Aggregate Document · Value Objects DocumentNumber, ValidityPeriod,
     │   │                                      LicenseCategory, OwnerRef · Type Object DocumentTypeRules · enums
-    │   ├── service/                         ✔ DocumentStatusCalculator: regla única de estado (ADR-DOC-01)
-    │   ├── event/                           ✔ DocumentRegistered, DocumentExpired (sealed), sin document_number
-    │   └── exception/                       ✔ BusinessRuleViolation (422), DomainConflict (409), ResourceNotFound (404)
+    │   ├── service/                         DocumentStatusCalculator: regla única de estado (ADR-DOC-01) ·
+    │   │                                      AlertThresholdPolicy: qué umbral avisar (ADR-DOC-03)
+    │   ├── event/                           DocumentRegistered, DocumentExpiringSoon, DocumentExpired y
+    │   │                                      DocumentRenewed (sealed), sin document_number
+    │   └── exception/                       Reglas de negocio (422), conflictos (409) y no encontrado (404)
     ├── application/                         NÚCLEO · Aplicación (sin Spring)
-    │   ├── port/in/                         ✔ RegisterDocumentUseCase, RegisterDocumentCommand, DocumentView,
-    │   │                                      SyncOwnerReplicaUseCase, OwnerReplicaEvent
-    │   ├── port/out/                        ✔ Repositorios de documentos, tipos, réplicas, eventos procesados,
-    │   │                                      auditoría y outbox;
-    │   │                                      BusinessClock, IdGenerator, CorrelationIdProvider
-    │   └── service/                         ✔ RegisterDocumentService, SyncOwnerReplicaService
+    │   ├── port/in/                         Un caso de uso por operación (RegisterDocumentUseCase, RenewDocumentUseCase…)
+    │   │                                      con sus comandos, consultas y vistas
+    │   ├── port/out/                        Repositorios, EventPublisher, BusinessClock, IdGenerator y
+    │   │                                      CorrelationIdProvider
+    │   └── service/                         La implementación de cada caso de uso (RegisterDocumentService…)
     └── infrastructure/                      ADAPTADORES
-        ├── adapter/in/rest/                 ✔ DocumentController (POST /documents, GET /documents/compliance),
-        │                                      ValidityCheckController (GET /documents/validity-check), DTOs,
-        │                                      mapper, CorrelationIdFilter, GlobalExceptionHandler (RFC 9457)
-        ├── adapter/in/messaging/            ✔ SqsOwnerEventConsumer (una cola por productor),
+        ├── adapter/in/rest/                 DocumentController, ExpiringSoonController (/expiring-soon) y
+        │                                      ValidityCheckController (/validity-check), DTOs, mapper,
+        │                                      CorrelationIdFilter y GlobalExceptionHandler (RFC 9457)
+        ├── adapter/in/rest/security/        Validación del JWT de Cognito y respuestas 401, 403 y 503
+        ├── adapter/in/messaging/            SqsOwnerEventConsumer (una cola por productor),
         │                                      OwnerEventMessageMapper (Anti-Corruption Layer)
-        ├── adapter/in/scheduler/            ✔ ExpirationCheckScheduler: 01:00 hora de Bogotá y al arrancar
-        │                                      (HU-DOC-06 y HU-DOC-07)
-        ├── adapter/out/persistence/         ✔ Entidades y repositorios JPA, adaptadores, sobre del outbox
-        ├── adapter/out/messaging/           ✔ SnsEventPublisher: publica el sobre con el Message Attribute
+        ├── adapter/in/scheduler/            ExpirationCheckScheduler (job de vigencia) y OutboxRelay (dispara el
+        │                                      envío de los eventos pendientes)
+        ├── adapter/out/persistence/         Entidades y repositorios JPA, adaptadores, sobre y métricas del outbox
+        ├── adapter/out/messaging/           SnsEventPublisher: publica el sobre con el Message Attribute
         │                                      event_type en fleetops_document_events
-        ├── adapter/out/clock/               ✔ ZonedBusinessClock (America/Bogota)
-        ├── adapter/out/id/                  ✔ UuidV7Generator (RFC 9562)
-        ├── adapter/out/observability/       ✔ MdcCorrelationIdProvider
-        └── config/                          ✔ CoreConfiguration y MessagingConfiguration (Composition Root),
-                                               decoradores transaccionales, DocumentServiceProperties,
-                                               MessagingProperties
+        ├── adapter/out/clock/               ZonedBusinessClock (America/Bogota)
+        ├── adapter/out/id/                  UuidV7Generator (RFC 9562)
+        ├── adapter/out/observability/       MdcCorrelationIdProvider
+        └── config/                          CoreConfiguration y MessagingConfiguration (Composition Root),
+                                               SecurityConfiguration, OpenApiConfiguration, decoradores
+                                               transaccionales y propiedades
 ```
 
-✔ = implementado en esta versión. Cada paquete tiene un `package-info.java` con su rol, sus patrones y su trazabilidad al DAS.
+Casi todos los paquetes tienen un `package-info.java` con su rol, sus patrones y su trazabilidad al DAS.
 
 **Regla de dependencia:** `infrastructure → application → domain`. El dominio no depende de nada.
 
@@ -354,9 +363,11 @@ POST /documents
  → RegisterDocumentService
      → DocumentTypeRepository (catálogo) → Document.register (reglas del tipo, estado con la fecha de Bogotá)
      → OwnerReplicaRepository (propietario activo → 422) → DocumentRepository (unicidad → 409)
-     → DocumentRepository.save · AuditLogRepository (REGISTERED) · OutboxRepository (document_registered_event
-       y, si nace vencido, document_expired_event)
+     → DocumentRepository.save · AuditLogRepository (REGISTERED) · OutboxRepository (document_registered_event;
+       si nace vencido, también document_expired_event; si reemplaza a uno anulado que estaba vencido, también
+       document_renewed_event)
  → COMMIT → 201 Created + Location + documento con status y days_remaining
+ → OutboxRelay, en otro hilo: publica los eventos en SNS (con la mensajería activa)
 ```
 
 ## 6. Decisiones de arquitectura clave (resumen del DAS)
@@ -364,13 +375,16 @@ POST /documents
 | ADR | Decisión |
 | :-- | :-- |
 | ADR-DOC-01 | El estado (VALID / EXPIRING_SOON / EXPIRED) se calcula solo por fecha y días restantes; es una regla única compartida |
-| ADR-DOC-04 / 11 | Un solo documento activo por propietario y tipo (índice único parcial en la base de datos) |
+| ADR-DOC-02 | Job diario a la 01:00 hora de Bogotá, con recuperación al arrancar; las restricciones únicas de la base de datos impiden repetir avisos |
+| ADR-DOC-03 | Si un documento alcanza varios umbrales sin avisar, se publica solo el menor |
+| ADR-DOC-04 | La renovación crea un documento nuevo, enlazado con `previous_document_id`, y deja el anterior en REPLACED, en una sola transacción |
 | ADR-DOC-05 | Patrón Outbox: el evento se guarda en la misma transacción que el cambio y el relevo lo publica en SNS («al menos una vez») |
 | ADR-DOC-06 | Réplicas locales de vehículos y conductores con `is_active`; sin HTTP a otros servicios |
 | ADR-DOC-07 | Una sola categoría por licencia |
 | ADR-DOC-08 | Anulación lógica; la base de datos prohíbe el borrado físico |
 | ADR-DOC-09 | Umbrales configurables por `ALERT_THRESHOLD_DAYS`, validados al arrancar |
 | ADR-DOC-10 | Las reglas por tipo de documento viven en `document_types` (Type Object) |
+| ADR-DOC-11 | Un solo documento activo por propietario y tipo (índice único parcial en la base de datos) |
 | ADR-DOC-12 / 14 | Broker AWS SNS + SQS (tópico `fleetops_document_events`, Message Attribute `event_type`). Se consume desde HU-DOC-10 y se publica desde el outbox |
 | ADR-DOC-13 | La fecha de negocio se calcula en America/Bogota |
 | ADR-DOC-15 | Desarrollo local con el emulador Moto (no LocalStack) y perfiles de Spring `local` / `aws` |
@@ -472,7 +486,7 @@ Moto guarda todo en memoria: si lo detiene, el siguiente `docker compose up -d` 
 
 4. **Variables del servidor.** En `/opt/fleetops/documents/.env` agregue `SPRING_PROFILES_ACTIVE=aws`, `AWS_REGION`, `MESSAGING_WAIT_TIME_SECONDS=20`, `MESSAGING_MAX_MESSAGES=10`, `MESSAGING_RETRY_DELAY=5s` y `MESSAGING_DOCUMENT_TOPIC_ARN` (el ARN que imprime `provision.sh`). Al activarlo, el relevo publica en orden ascendente los eventos acumulados mientras el servicio corrió sin mensajería (decisión D-4); revise antes cuántos hay con `SELECT count(*) FROM document.outbox_events WHERE status = 'PENDING'`. No defina `MESSAGING_ENDPOINT` ni claves. Mientras no las agregue, el despliegue sigue sin mensajería.
 5. **Metadatos de la instancia.** El servicio corre en un contenedor con red bridge: para que el SDK obtenga las credenciales del rol por IMDSv2, el límite de saltos de la instancia debe ser 2 (`aws ec2 modify-instance-metadata-options --instance-id <id> --http-put-response-hop-limit 2 --http-tokens required`).
-6. **Recomendado.** Una alarma de CloudWatch cuando `ApproximateNumberOfMessagesVisible` de cada DLQ sea mayor que 0, para enterarse de los mensajes que fallan. Si la política del equipo lo pide, cambie SSE-SQS por una llave KMS administrada por el cliente (y permita a SNS usarla). Para el outbox: una alarma sobre la métrica `fleetops.outbox.oldest.pending.age` cuando se exporten las métricas, y revisar los eventos en FAILED (`SELECT event_id, last_error FROM document.outbox_events WHERE status = 'FAILED'`); para reintentarlos, volver a `PENDING`.
+6. **Vigilancia.** La plantilla de CloudFormation crea una alarma de CloudWatch por cada DLQ; si usó el script, créela usted (`ApproximateNumberOfMessagesVisible` mayor que 0). Para el outbox, Grafana ya alerta si SNS rechaza un evento o si el envío se traba (ver [Observabilidad](#observabilidad-prometheus-loki-y-grafana)). Los eventos rechazados quedan en FAILED (`SELECT event_id, last_error FROM document.outbox_events WHERE status = 'FAILED'`); para reintentarlos, vuélvalos a `PENDING`. Si la política del equipo lo pide, cambie SSE-SQS por una llave KMS administrada por el cliente (y permita a SNS usarla).
 
 ### Observabilidad (Prometheus, Loki y Grafana)
 
@@ -546,7 +560,7 @@ Para detener el stack: `docker compose down` dentro de `infra/observability` (ag
 
 **En la EC2.** El deploy (`deploy.yml`) levanta el stack solo, después de comprobar que el servicio está sano. Si falta el `.env` de la EC2 o el stack falla, el deploy solo escribe un aviso: el servicio se despliega igual.
 
-Grafana queda en `http://<IP pública de la EC2>:3000`. La IP cambia cada vez que se enciende la instancia, y con la instancia detenida no hay Grafana. Si el `.env` se creó después de un deploy, vuelva a correrlo desde GitHub: **Actions → Deploy documents-service to EC2 → Run workflow**.
+Grafana queda en `http://<IP pública de la EC2>:3000`. Con una Elastic IP la dirección no cambia; sin ella, cambia cada vez que se enciende la instancia. Con la instancia detenida no hay Grafana. Si el `.env` se creó después de un deploy, vuelva a correrlo desde GitHub: **Actions → Deploy documents-service to EC2 → Run workflow**.
 
 ### Exposición a internet con HTTPS (Caddy)
 
