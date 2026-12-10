@@ -2,7 +2,7 @@
 
 Microservicio de FleetOps que controla la vigencia del SOAT, la revisión tecnomecánica y la licencia de conducción, verifica que cada vehículo tenga su tarjeta de propiedad y emite alertas **antes** de que un documento venza. Sigue una **arquitectura hexagonal (puertos y adaptadores)**: el núcleo (`domain` y `application`) no conoce Spring, JPA ni AWS, y se comunica con el exterior solo mediante puertos que implementan los adaptadores de `infrastructure`. Tiene base de datos PostgreSQL propia, no llama por HTTP a otros servicios y publica sus eventos con el patrón Outbox hacia AWS SNS + SQS (DAS, secciones 3, 5 y 8).
 
-> **Estado de esta versión:** implementa **HU-DOC-01, HU-DOC-02, HU-DOC-06, HU-DOC-09, HU-DOC-10 y HU-DOC-12**. `GET /documents/validity-check` (HU-DOC-12) lista los vehículos o conductores con toda su documentación obligatoria vigente hasta una fecha. El job de vigencia (HU-DOC-06) corre a la 01:00 hora de Bogotá y al arrancar: marca EXPIRING\_SOON y guarda `document_expiring_soon_event` en el outbox al alcanzar cada umbral de `ALERT_THRESHOLD_DAYS`. `POST /documents` registra el SOAT, la revisión tecnomecánica y la tarjeta de propiedad de un vehículo, o la licencia de conducción de un conductor, con sus fechas de vigencia; cada registro guarda el documento, su auditoría y sus eventos en el outbox en una sola transacción. Las réplicas de vehículos y conductores se alimentan con los eventos de esos servicios por **AWS SNS + SQS** (HU-DOC-10), según el perfil de Spring: `local` usa un emulador de AWS en Docker (Moto, en [`infra/local-aws`](infra/local-aws)) y `aws` usa AWS real. Sin perfil, el servicio arranca sin AWS, como antes. Con la mensajería activa (`local` o `aws`), el publicador del outbox envía los eventos al tópico SNS `fleetops_document_events` con el Message Attribute `event_type`; sin perfil, esperan en `outbox_events` (PENDING) y se publican en orden cuando se active.
+> **Estado de esta versión:** implementa **HU-DOC-01, HU-DOC-02, HU-DOC-05, HU-DOC-06, HU-DOC-07, HU-DOC-09, HU-DOC-10 y HU-DOC-12**. `GET /documents/validity-check` (HU-DOC-12) lista los vehículos o conductores con toda su documentación obligatoria vigente hasta una fecha. El job de vigencia (HU-DOC-06 y HU-DOC-07) corre a la 01:00 hora de Bogotá y al arrancar: marca EXPIRING\_SOON y guarda `document_expiring_soon_event` en el outbox al alcanzar cada umbral de `ALERT_THRESHOLD_DAYS`, y pasa a EXPIRED los documentos cuya vigencia terminó, con `document_expired_event`. `POST /documents/{id}/renewals` (HU-DOC-05) renueva un documento: crea el nuevo, deja el anterior como REPLACED y guarda `document_renewed_event`. `POST /documents` registra el SOAT, la revisión tecnomecánica y la tarjeta de propiedad de un vehículo, o la licencia de conducción de un conductor, con sus fechas de vigencia; cada registro guarda el documento, su auditoría y sus eventos en el outbox en una sola transacción. Las réplicas de vehículos y conductores se alimentan con los eventos de esos servicios por **AWS SNS + SQS** (HU-DOC-10), según el perfil de Spring: `local` usa un emulador de AWS en Docker (Moto, en [`infra/local-aws`](infra/local-aws)) y `aws` usa AWS real. Sin perfil, el servicio arranca sin AWS, como antes. Con la mensajería activa (`local` o `aws`), el publicador del outbox envía los eventos al tópico SNS `fleetops_document_events` con el Message Attribute `event_type`; sin perfil, esperan en `outbox_events` (PENDING) y se publican en orden cuando se active.
 >
 > Referencias: [`context/G01_DAS_Documentos.md`](context/G01_DAS_Documentos.md) (DAS G01 v0.7) y [`docs/G01_Endpoints_Documentacion.xlsx`](docs/G01_Endpoints_Documentacion.xlsx) (contrato de endpoints y hoja «Eventos SNS» con los payloads).
 
@@ -278,7 +278,7 @@ Cada escaneo deja una carpeta en `security/zap/reports/<fecha>-<etiqueta>/`, que
         ├── adapter/in/messaging/            ✔ SqsOwnerEventConsumer (una cola por productor),
         │                                      OwnerEventMessageMapper (Anti-Corruption Layer)
         ├── adapter/in/scheduler/            ✔ ExpirationCheckScheduler: 01:00 hora de Bogotá y al arrancar
-        │                                      (HU-DOC-06; HU-DOC-07 pendiente)
+        │                                      (HU-DOC-06 y HU-DOC-07)
         ├── adapter/out/persistence/         ✔ Entidades y repositorios JPA, adaptadores, sobre del outbox
         ├── adapter/out/messaging/           ✔ SnsEventPublisher: publica el sobre con el Message Attribute
         │                                      event_type en fleetops_document_events
@@ -568,14 +568,13 @@ Con la seguridad activa y sin `COGNITO_ISSUER_URI` o `COGNITO_CLIENT_IDS`, el se
 ## 8. Limitaciones conocidas y próximos pasos
 
 **Limitaciones de esta versión**
-- Solo HU-DOC-01 y HU-DOC-02. `Location` apunta a `GET /documents/{id}`, pero ese endpoint (HU-DOC-03) todavía no existe y responde 404.
+- `Location` apunta a `GET /documents/{id}`, pero ese endpoint (HU-DOC-03) todavía no existe y responde 404.
 - Los eventos propios quedan en `outbox_events` como PENDING: el publicador SNS del outbox todavía no existe.
 - Vehículos confirmó sus eventos el 15-11-2026: Message Attribute `vehicle_created_event` y `vehicle_deleted_event`. Ambos usan el sobre estándar (`event_id`, `event_type`, `occurred_at`, `source`, `correlation_id`, `data`); el consumidor toma el tipo del Message Attribute y el instante de `occurred_at` (verificado con mensajes reales en AWS el 06-12-2026). `driver_deactivated_event` sigue siendo un SUPUESTO (P-04).
-- Al eliminar un vehículo, sus documentos se conservan pero ya no requieren seguimiento: el job de vigencia (HU-DOC-06/07), cuando exista, los omite (HU-DOC-06).
+- Al eliminar un vehículo, sus documentos se conservan pero ya no requieren seguimiento: el job de vigencia (HU-DOC-06 y HU-DOC-07) los omite.
 - Una baja que llega antes que el alta de la misma entidad se registra como procesada sin efecto (no hay fila que desactivar); si después llega el alta, la entidad queda activa. Se resuelve cuando los productores garanticen el orden o publiquen el estado completo.
 - `docker-compose.yml` monta `database/document_seed_dev.sql` también en el servidor (`deploy.yml` usa el mismo compose). Con las réplicas ya alimentadas por eventos, conviene sacar la semilla del compose de producción.
 - Sin migraciones: los scripts de `database/` solo corren cuando el volumen de PostgreSQL está vacío. Un cambio de esquema exige recrear la base.
-- La regla «la nueva fecha de renovación debe ser futura» y las demás de HU-DOC-04/05 no aplican todavía.
 - Autorización por un solo grupo (`FLEET_ADMIN`) para todas las operaciones, salvo `GET /documents/validity-check`. Los roles finos por operación siguen por definir (DAS sec. 12, punto 15). La validación del JWT es local: un token revocado se acepta hasta que vence.
 
 **Puntos abiertos del DAS (sección 12)**
@@ -589,6 +588,6 @@ Con la seguridad activa y sin `COGNITO_ISSUER_URI` o `COGNITO_CLIENT_IDS`, el se
 **Próximos pasos sugeridos** (orden del DAS sec. 13)
 1. HU-DOC-03: `GET /documents/{id}` y `GET /documents` (con el rango de vencimiento).
 2. Exportar las métricas del outbox (por ejemplo, a CloudWatch) y definir la retención de `outbox_events` (punto abierto 19).
-3. HU-DOC-07 (paso a EXPIRED en el mismo job), HU-DOC-05 (renovación), HU-DOC-04 (corrección y anulación), HU-DOC-08/09 y `validity-check`.
+3. HU-DOC-04 (corrección y anulación), HU-DOC-08/09 y `validity-check`.
 4. Migraciones versionadas del esquema cuando se estabilice.
 5. Pipeline CI/CD y OpenAPI en `fleetops-contracts` (HU-DOC-11).
